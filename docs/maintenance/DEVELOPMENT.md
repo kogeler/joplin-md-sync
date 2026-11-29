@@ -163,8 +163,8 @@ the report and uploads it with the available JUnit and coverage files, even
 after failed tests, and retains CodeQL SARIF separately. Functional coverage is distinct from line coverage;
 platform-specific skips outside mandatory OAuth E2E remain visible.
 
-A real hosted Claude login is validated through the
-[connector guide](../user/CLAUDE_CONNECTOR.md#connect-claude-and-verify), using
+Real Claude and ChatGPT sign-ins are validated through the
+[connector guide](../user/CLAUDE_CONNECTOR.md#verify-the-connection), using
 operator credentials and a browser. Mocked acceptance does not establish that
 an operator's deployed hostname, proxy and connector are configured correctly.
 

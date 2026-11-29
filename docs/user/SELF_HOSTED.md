@@ -19,17 +19,15 @@ Self-hosting is not one switch. It is control over four separate layers:
 `joplin-md-sync` supports a headless Linux topology and a local desktop
 topology. Neither requires publishing Joplin's own Data API.
 
-Hosted Claude, and currently no other OAuth client, can use
-[GitHub OAuth](CLAUDE_CONNECTOR.md) on `/oauth/mcp`. OAuth is built into the
-bridge, so no separate OAuth proxy or identity gateway is needed. Enable it on
-the existing bridge, or let the headless installer do it, and expose its
-discovery, consent and callback routes through the same HTTPS hostname. The
-bridge keeps one listener and port.
+Hosted Claude and ChatGPT use the built-in
+[GitHub OAuth](CLAUDE_CONNECTOR.md) on `/oauth/mcp`, on the same listener and
+port; no separate OAuth proxy or identity gateway is needed. Only its
+discovery, consent and callback routes need the public HTTPS hostname.
 
 ## Topology A: headless Linux host
 
 ```text
-MCP client on private network     Claude
+MCP client on private network     Claude, ChatGPT
              |                      |
              | authenticated TLS    | HTTPS OAuth
              +------------+---------+
@@ -94,7 +92,7 @@ Treat each URI independently:
 | --- | --- |
 | Joplin Data API (`41184` or `41185`) | Loopback only |
 | `/mcp` | Loopback, VPN, or trusted private network by default; remote access requires its own bearer token and TLS |
-| `/oauth/mcp` and OAuth discovery, consent and callback routes | Public HTTPS only when the hosted Claude connector is enabled; see [route list](CLAUDE_CONNECTOR.md#add-public-routes-on-the-existing-https-hostname) |
+| `/oauth/mcp` and OAuth discovery, consent and callback routes | Public HTTPS only when OAuth is enabled; see [route list](CLAUDE_CONNECTOR.md#publish-the-oauth-routes) |
 | `/healthz`, `/readyz` | Loopback or private operator checks only; block them on any public hostname or tunnel. They return no note data or credentials |
 
 Remote MCP binding is refused unless both `--allow-remote-mcp` and a protected
@@ -121,8 +119,8 @@ system, the selected sync target remains the data transport, and
 
 ## Recommended rollout
 
-1. Choose the Joplin sync target and whether the client needs the Claude
-   connector, MCP, or both.
+1. Choose the Joplin sync target and whether the clients need OAuth for Claude
+   and ChatGPT, MCP, or both.
 2. Review the headless installer dry-run and its planned filesystem and service
    changes.
 3. Install the coordinated services and verify recurrent Joplin sync.
@@ -130,11 +128,11 @@ system, the selected sync target remains the data transport, and
    credentials.
 5. Publish only the required adapter routes behind TLS and explicit network
    policy.
-6. Connect Claude through OAuth or configure the MCP client with its dedicated
-   credential.
+6. Connect Claude or ChatGPT through OAuth, or configure the MCP client with
+   its dedicated credential.
 7. Verify the connection before relying on the service: follow
-   [Connect Claude and verify](CLAUDE_CONNECTOR.md#connect-claude-and-verify)
-   for the connector, or list the tools from your MCP client
+   [Verify the connection](CLAUDE_CONNECTOR.md#verify-the-connection) for the
+   assistants, or list the tools from your MCP client
    ([Streamable HTTP](MCP_API.md#streamable-http)).
 8. If you also create a Markdown workspace, pull after every direct MCP write
    and never interleave the two write models.

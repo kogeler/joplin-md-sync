@@ -67,7 +67,7 @@ engine:
 ```
 HTTP MCP client ---> MCP HTTP adapter ----+
 Local MCP client --> MCP stdio adapter ---+-> tool registry/executor -> mcp_service -> api -> Joplin
-Hosted Claude -----> OAuth MCP adapter ---+
+Claude, ChatGPT --> OAuth MCP adapter ---+
 ```
 
 It directly manages Joplin notes, notebooks, tags, and resources and does not
@@ -124,9 +124,9 @@ The following defaults describe the embedded runtime. They complement the
 | Incoming request read deadline | 15 seconds, including empty sockets, partial bodies and pipelined requests |
 | Shared synchronous execution | 8 daemon workers; up to 16 admitted running or waiting requests across the interfaces |
 | Public OAuth flow rate | Separate token buckets: registration 30, anonymous token 60 and browser flow (`/authorize`, `/consent`, `/auth/callback`) 60 requests per minute; each established client refreshes from its own 20-per-minute token bucket |
-| Security audit log | Fixed `oauth_audit` events with validated fields on the service log at default verbosity; anonymous-triggerable events at most once per minute per reason, with a suppressed count |
-| Dynamic client registration | A new client is pending: at most 64 pending clients, each usable for 1800 seconds. A successful owner login (or refresh) establishes it; up to 512 established clients, never evicted. Expired pending and established records release their slots without a reset |
-| Established client lifetime | 15897600 seconds (about 184 days) from establishment, even while in use; a new login then registers again |
+| Security audit log | Fixed `oauth_audit` events with validated fields on the service log at default verbosity; anonymous-triggerable events at most once per minute per event and field values such as reason and callback, with a suppressed count |
+| Dynamic client registration | Each registration names exactly one of the two hosted callbacks (Claude or ChatGPT) and is redirected only to it, including error responses. A new client is pending: at most 64 pending clients, each usable for 1800 seconds. A successful owner login (or refresh) establishes it; up to 512 established clients, never evicted. Expired pending and established records release their slots without a reset |
+| Established client lifetime | 15897600 seconds (about 184 days) after the last renewal. Every verified code exchange or refresh renews the client record and the registry, so a registration lasts as long as its grant; a failed renewal after a refresh is logged and retried on the next use. The registry entry's `since` holds the last renewal |
 | Request bodies | 16 MiB for `/oauth/mcp`, 8 KiB for `/register`, 64 KiB for other OAuth routes |
 | Query string | Up to 8 KiB; ambiguous paths/framing, duplicate authorization/form parameters and deeply nested JSON are rejected |
 | Flow deadline | 9 seconds normally, 25 seconds for refresh; prebuffered registration/form input has a 2-second read limit within that budget |

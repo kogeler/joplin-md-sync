@@ -8,22 +8,36 @@ import hashlib
 import hmac
 import json
 import re
+import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 import pytest
 from fastmcp import FastMCP
+from fastmcp.server.auth import jwt_issuer
+from fastmcp.server.auth.oauth_proxy import proxy
+from key_value.aio._utils import managed_entry, time_to_live
+from key_value.aio.stores.filetree import store as filetree_store
 from key_value.aio.stores.memory import MemoryStore
+from mcp.server.auth.handlers import token as token_handler
 from mcp.server.auth.provider import RegistrationError
 from mcp.shared.auth import OAuthClientInformationFull
 from starlette.testclient import TestClient
 
-from joplin_md_sync import github_oauth, rate_limit
-from joplin_md_sync.github_oauth import CLAUDE_CALLBACK, OwnerGitHubOAuth
+from joplin_md_sync import github_oauth, oauth_audit, rate_limit
+from joplin_md_sync.github_oauth import (
+    CHATGPT_CALLBACK,
+    CLAUDE_CALLBACK,
+    HOSTED_CALLBACKS,
+    OwnerGitHubOAuth,
+)
 from joplin_md_sync.oauth_boundary import OAuthBoundary
+from joplin_md_sync.oauth_store import OAuthState
 from tests.oauth.fake_github import MockGitHub
+from tests.oauth.helpers import OAuthArguments
 
 BASE = "https://joplin.example.invalid"
 
@@ -53,12 +67,14 @@ def application(github: MockGitHub, storage: MemoryStore | None = None):
     return app
 
 
-def begin_authorization(client: TestClient, *, name="Fixture", metadata=None):
+def begin_authorization(
+    client: TestClient, *, name="Fixture", metadata=None, callback=CLAUDE_CALLBACK
+):
     register = client.post(
         "/register",
         json={
             "client_name": name,
-            "redirect_uris": [CLAUDE_CALLBACK],
+            "redirect_uris": [callback],
             "token_endpoint_auth_method": "none",
             "grant_types": ["authorization_code", "refresh_token"],
             "response_types": ["code"],
@@ -75,7 +91,7 @@ def begin_authorization(client: TestClient, *, name="Fixture", metadata=None):
         "/authorize",
         params={
             "client_id": client_id,
-            "redirect_uri": CLAUDE_CALLBACK,
+            "redirect_uri": callback,
             "response_type": "code",
             "scope": "read:user",
             "state": "fixture-client-state",
@@ -92,19 +108,28 @@ def begin_authorization(client: TestClient, *, name="Fixture", metadata=None):
     return client_id, verifier, fields, page
 
 
-def authorize(client: TestClient, github: MockGitHub) -> tuple[str, str, httpx2.Response]:
-    client_id, verifier, fields, _ = begin_authorization(client)
+def authorize(
+    client: TestClient, github: MockGitHub, *, callback=CLAUDE_CALLBACK, metadata=None
+) -> tuple[str, str, httpx2.Response]:
+    client_id, verifier, fields, _ = begin_authorization(
+        client, callback=callback, metadata=metadata
+    )
     fields["action"] = "approve"
     consent = client.post("/consent", data=fields)
     assert consent.status_code == 302, consent.text
-    callback = github.authorize(consent.headers["location"])
-    result = client.get(callback)
+    returned = github.authorize(consent.headers["location"])
+    result = client.get(returned)
     return client_id, verifier, result
 
 
-def exchange(client: TestClient, client_id: str, verifier: str, callback: str):
+def exchange(
+    client: TestClient, client_id: str, verifier: str, callback: str, *, redirect_uri=None
+):
+    """Redeem the code in `callback`, the client's returned callback URL."""
+    redirect_uri = redirect_uri or callback.split("?", 1)[0]
     query = parse_qs(urlsplit(callback).query)
-    assert callback.startswith(CLAUDE_CALLBACK + "?")
+    assert redirect_uri in HOSTED_CALLBACKS
+    assert callback.startswith(redirect_uri + "?")
     assert query["state"] == ["fixture-client-state"]
     return client.post(
         "/token",
@@ -113,7 +138,7 @@ def exchange(client: TestClient, client_id: str, verifier: str, callback: str):
             "code": query["code"][0],
             "client_id": client_id,
             "code_verifier": verifier,
-            "redirect_uri": CLAUDE_CALLBACK,
+            "redirect_uri": redirect_uri,
             "resource": str(client.base_url).rstrip("/") + "/oauth/mcp",
         },
     )
@@ -437,6 +462,322 @@ def test_established_clients_have_separate_token_budgets(monkeypatch) -> None:
     assert owner[-1] == 429 and owner.count(200) == 19
     # Each established client has its own budget.
     assert status(client_id="second") == 200
+
+
+# The registration metadata of ChatGPT's published client document.
+CHATGPT_METADATA = {
+    "client_name": "ChatGPT",
+    "client_uri": "https://chatgpt.com/",
+    "logo_uri": "https://persistent.oaistatic.com/sonic/misc/openai-logo.png",
+}
+TOOLS_LIST = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+
+
+def bearer(token: str) -> dict[str, str]:
+    return {"Authorization": "Bearer " + token, "Accept": "application/json, text/event-stream"}
+
+
+def refresh_grant(client: TestClient, client_id: str, refresh_token: str) -> httpx2.Response:
+    return client.post(
+        "/token",
+        data={
+            "grant_type": "refresh_token",
+            "client_id": client_id,
+            "refresh_token": refresh_token,
+        },
+    )
+
+
+@pytest.mark.parametrize("auth_method", ["none", "client_secret_post"])
+def test_chatgpt_signs_in_next_to_claude(monkeypatch, caplog, auth_method) -> None:
+    monkeypatch.setattr(oauth_audit, "_throttle", oauth_audit._Throttle())
+    github = MockGitHub()
+    clients = {
+        CLAUDE_CALLBACK: None,
+        CHATGPT_CALLBACK: {**CHATGPT_METADATA, "token_endpoint_auth_method": auth_method},
+    }
+    grants = {}
+    with (
+        caplog.at_level("INFO", logger=oauth_audit.AUDIT_LOGGER),
+        TestClient(application(github), base_url=BASE, follow_redirects=False) as client,
+    ):
+        for callback, metadata in clients.items():
+            client_id, verifier, returned = authorize(
+                client, github, callback=callback, metadata=metadata
+            )
+            assert returned.status_code == 302, returned.text
+            assert returned.headers["location"].startswith(callback + "?")
+            tokens = exchange(client, client_id, verifier, returned.headers["location"])
+            assert tokens.status_code == 200, tokens.text
+            grants[callback] = client_id, tokens.json()
+        # Both grants stay usable side by side and refresh independently.
+        for callback, (client_id, tokens) in grants.items():
+            listing = client.post(
+                "/oauth/mcp", json=TOOLS_LIST, headers=bearer(tokens["access_token"])
+            )
+            assert listing.status_code == 200, listing.text
+            refreshed = refresh_grant(client, client_id, tokens["refresh_token"])
+            assert refreshed.status_code == 200, refreshed.text
+            grants[callback] = client_id, refreshed.json()
+        # A refresh token works only for the client it was issued to, and a
+        # refused attempt by the other client does not consume it.
+        (claude, claude_tokens), (chatgpt, _) = grants.values()
+        assert refresh_grant(client, chatgpt, claude_tokens["refresh_token"]).status_code != 200
+        assert refresh_grant(client, claude, claude_tokens["refresh_token"]).status_code == 200
+    assert f"client_registered client={claude[:8]} callback=claude" in caplog.text
+    assert f"client_registered client={chatgpt[:8]} callback=chatgpt" in caplog.text
+
+
+def test_authorization_responses_identify_the_issuer() -> None:
+    github = MockGitHub()
+    with TestClient(application(github), base_url=BASE, follow_redirects=False) as client:
+        metadata = client.get("/.well-known/oauth-authorization-server").json()
+        resource = client.get("/.well-known/oauth-protected-resource/oauth/mcp").json()
+        issuer = metadata["issuer"]
+        # ChatGPT returns to its stable callback only under these conditions.
+        assert metadata["authorization_response_iss_parameter_supported"] is True
+        assert resource["authorization_servers"] == [issuer]
+        assert metadata["code_challenge_methods_supported"] == ["S256"]
+        assert not metadata.get("client_id_metadata_document_supported")
+
+        def returned_issuer(response: httpx2.Response) -> list[str]:
+            assert response.status_code in {302, 303}, response.text
+            target = urlsplit(response.headers["location"])
+            assert f"{target.scheme}://{target.netloc}{target.path}" == CHATGPT_CALLBACK
+            return parse_qs(target.query)["iss"]
+
+        _, _, approved = authorize(client, github, callback=CHATGPT_CALLBACK)
+        _, _, fields, _ = begin_authorization(client, callback=CHATGPT_CALLBACK)
+        denied = client.post("/consent", data={**fields, "action": "deny"})
+        client_id = client.post(
+            "/register",
+            json={"redirect_uris": [CHATGPT_CALLBACK], "token_endpoint_auth_method": "none"},
+        ).json()["client_id"]
+        request = {
+            "client_id": client_id,
+            "redirect_uri": CHATGPT_CALLBACK,
+            "response_type": "code",
+            "state": "fixture-client-state",
+        }
+        missing_pkce = client.get("/authorize", params=request)
+        wrong_resource = client.get(
+            "/authorize",
+            params={
+                **request,
+                "code_challenge": "x" * 43,
+                "code_challenge_method": "S256",
+                "resource": BASE + "/other",
+            },
+        )
+        for response in (approved, denied, missing_pkce, wrong_resource):
+            assert returned_issuer(response) == [issuer]
+
+
+def test_each_client_returns_only_to_its_own_hosted_callback(monkeypatch, caplog) -> None:
+    monkeypatch.setattr(oauth_audit, "_throttle", oauth_audit._Throttle())
+    github = MockGitHub()
+    with (
+        caplog.at_level("INFO", logger=oauth_audit.AUDIT_LOGGER),
+        TestClient(application(github), base_url=BASE, follow_redirects=False) as client,
+    ):
+        valid = {
+            "response_type": "code",
+            "state": "fixture-client-state",
+            "code_challenge": "x" * 43,
+            "code_challenge_method": "S256",
+        }
+        for registered, requested in (
+            (CLAUDE_CALLBACK, CHATGPT_CALLBACK),
+            (CHATGPT_CALLBACK, CLAUDE_CALLBACK),
+        ):
+            client_id = client.post(
+                "/register",
+                json={"redirect_uris": [registered], "token_endpoint_auth_method": "none"},
+            ).json()["client_id"]
+            request = {**valid, "client_id": client_id, "redirect_uri": requested}
+            response = client.get("/authorize", params=request)
+            assert response.status_code == 400
+            assert "location" not in response.headers
+            assert response.json()["error_description"] == github_oauth.CALLBACK_REJECTED
+            # Request errors are not redirected to the other assistant either.
+            missing_pkce = {**request}
+            del missing_pkce["code_challenge"]
+            for params in (missing_pkce, {**request, "scope": "repo"}):
+                response = client.get("/authorize", params=params)
+                assert response.status_code == 400, response.headers.get("location")
+                assert "location" not in response.headers
+        # A client ID metadata document URL is not a registered client.
+        response = client.get(
+            "/authorize",
+            params={
+                **valid,
+                "client_id": "https://chatgpt.com/oauth/client.json",
+                "redirect_uri": CHATGPT_CALLBACK,
+            },
+        )
+        assert response.status_code == 400
+        assert "location" not in response.headers
+        for redirect_uris in (
+            [CLAUDE_CALLBACK, CHATGPT_CALLBACK],
+            [CHATGPT_CALLBACK, "https://attacker.invalid/callback"],
+            ["https://chatgpt.com/connector/oauth/fixture-connection"],
+        ):
+            response = client.post(
+                "/register",
+                json={"redirect_uris": redirect_uris, "token_endpoint_auth_method": "none"},
+            )
+            assert response.status_code == 400
+            assert response.json()["error"] == "invalid_redirect_uri"
+    assert not github.codes
+    assert "registration_rejected reason=redirect_uri" in caplog.text
+    assert "registration_rejected reason=chatgpt_connection_callback" in caplog.text
+
+
+def test_equivalent_callback_spellings_return_to_the_exact_callback() -> None:
+    github = MockGitHub()
+    with TestClient(application(github), base_url=BASE, follow_redirects=False) as client:
+        for spelling, callback in (
+            ("https://CLAUDE.AI/api/mcp/auth_callback", CLAUDE_CALLBACK),
+            ("https://claude.ai:443/api/mcp/auth_callback", CLAUDE_CALLBACK),
+            ("https://ChatGPT.com:443/connector_platform_oauth_redirect", CHATGPT_CALLBACK),
+        ):
+            register = client.post(
+                "/register",
+                json={"redirect_uris": [spelling], "token_endpoint_auth_method": "none"},
+            )
+            assert register.status_code == 201, register.text
+            assert register.json()["redirect_uris"] == [callback]
+            response = client.get(
+                "/authorize",
+                params={
+                    "client_id": register.json()["client_id"],
+                    "redirect_uri": spelling,
+                    "response_type": "code",
+                    "state": "fixture-client-state",
+                },
+            )
+            assert response.status_code == 302, response.text
+            assert response.headers["location"].startswith(callback + "?")
+
+
+def controlled_clock(monkeypatch, github: MockGitHub):
+    """Advance one clock for the service, FastMCP, the SDK, GitHub and the store."""
+    offset = [0.0]
+
+    def now() -> float:
+        return time.time() + offset[0]
+
+    def utc_now() -> datetime:
+        return datetime.fromtimestamp(now(), tz=UTC)
+
+    def utc_now_plus(seconds: float) -> datetime:
+        return utc_now() + timedelta(seconds=seconds)
+
+    for module in (github_oauth, proxy, jwt_issuer, token_handler):
+        monkeypatch.setattr(module, "time", SimpleNamespace(time=now))
+    for module in (time_to_live, managed_entry, filetree_store):
+        monkeypatch.setattr(module, "now", utc_now)
+    for module in (time_to_live, managed_entry):
+        monkeypatch.setattr(module, "now_plus", utc_now_plus)
+
+    def advance(seconds: float) -> None:
+        offset[0] += seconds
+        github.clock_offset = offset[0]
+
+    return advance
+
+
+def test_registration_lives_as_long_as_its_grant(monkeypatch, tmp_path) -> None:
+    github = MockGitHub()
+    advance = controlled_clock(monkeypatch, github)
+    lifetime = github_oauth.REGISTRY_TTL
+    with OAuthState(OAuthArguments(tmp_path).config()) as state:
+        storage = state.store
+        assert storage is not None
+        with TestClient(
+            application(github, storage), base_url=BASE, follow_redirects=False
+        ) as client:
+            client_id, verifier, returned = authorize(client, github, callback=CHATGPT_CALLBACK)
+            tokens = exchange(client, client_id, verifier, returned.headers["location"]).json()
+
+            def refresh() -> httpx2.Response:
+                nonlocal tokens
+                response = refresh_grant(client, client_id, tokens["refresh_token"])
+                if response.status_code == 200:
+                    tokens = response.json()
+                return response
+
+            # A refresh soon after sign-in, then one shortly before that refresh
+            # grant ends: the registration lasts as long as the grant.
+            advance(86400)
+            assert refresh().status_code == 200
+            for _ in range(2):
+                advance(lifetime - 3600)
+                response = refresh()
+                assert response.status_code == 200, response.text
+            listing = client.post(
+                "/oauth/mcp", json=TOOLS_LIST, headers=bearer(tokens["access_token"])
+            )
+            assert listing.status_code == 200, listing.text
+            renewed = github_oauth.time.time()
+            # Unused for the whole state lifetime, grant and registration expire.
+            advance(lifetime + 1)
+            assert refresh().status_code != 200
+            response = client.get(
+                "/authorize",
+                params={
+                    "client_id": client_id,
+                    "redirect_uri": CHATGPT_CALLBACK,
+                    "response_type": "code",
+                    "code_challenge": "x" * 43,
+                    "code_challenge_method": "S256",
+                },
+            )
+            assert response.status_code == 400
+            assert "location" not in response.headers
+        advance(-(lifetime + 1))
+        # Installed state keeps this record format across upgrades.
+        saved = asyncio.run(storage.get("clients", collection=github_oauth.REGISTRY_COLLECTION))
+        assert saved is not None
+        (entry,) = saved["clients"].values()
+        assert set(saved) == {"clients"} and list(saved["clients"]) == [client_id]
+        assert entry["state"] == "established"
+        assert type(entry["since"]) is int and abs(entry["since"] - renewed) < 600
+
+
+class FailingClientWrites(MemoryStore):
+    """Memory storage whose downstream client record writes can be made to fail."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.fail = False
+
+    async def put(self, key, value, *, collection=None, ttl=None):
+        if self.fail and collection == "mcp-oauth-proxy-clients":
+            raise OSError("fixture storage failure")
+        await super().put(key, value, collection=collection, ttl=ttl)
+
+
+def test_failed_renewal_keeps_the_rotated_grant(caplog) -> None:
+    github = MockGitHub()
+    storage = FailingClientWrites()
+    with (
+        caplog.at_level("WARNING", logger="joplin_md_sync.oauth"),
+        TestClient(application(github, storage), base_url=BASE, follow_redirects=False) as client,
+    ):
+        client_id, verifier, returned = authorize(client, github)
+        tokens = exchange(client, client_id, verifier, returned.headers["location"]).json()
+        storage.fail = True
+        refreshed = refresh_grant(client, client_id, tokens["refresh_token"])
+        assert refreshed.status_code == 200, refreshed.text
+        assert "OAuth registration renewal failed (OSError)" in caplog.text
+        storage.fail = False
+        again = refresh_grant(client, client_id, refreshed.json()["refresh_token"])
+        assert again.status_code == 200, again.text
+        listing = client.post(
+            "/oauth/mcp", json=TOOLS_LIST, headers=bearer(again.json()["access_token"])
+        )
+        assert listing.status_code == 200, listing.text
 
 
 def test_startup_announcement_survives_unreadable_state(caplog) -> None:

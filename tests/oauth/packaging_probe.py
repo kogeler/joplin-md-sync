@@ -32,8 +32,15 @@ async def probe() -> None:
     from fastmcp.server.auth.oauth_proxy.ui import create_consent_html
     from key_value.aio.stores.filetree import FileTreeStore
     from key_value.aio.wrappers.encryption import FernetEncryptionWrapper
+    from mcp.shared.auth import InvalidRedirectUriError, OAuthClientInformationFull
+    from pydantic import AnyUrl
 
-    from joplin_md_sync.github_oauth import CLAUDE_CALLBACK, OwnerGitHubOAuth
+    from joplin_md_sync.github_oauth import (
+        CHATGPT_CALLBACK,
+        CLAUDE_CALLBACK,
+        HOSTED_CALLBACKS,
+        OwnerGitHubOAuth,
+    )
     from joplin_md_sync.oauth_http import BoundedH11Protocol
 
     with tempfile.TemporaryDirectory(prefix="jms-oauth-probe-") as directory:
@@ -76,6 +83,25 @@ async def probe() -> None:
             client_name="<script>fixture</script>",
         )
         assert "&lt;script&gt;fixture&lt;/script&gt;" in consent
+        # Both hosted callbacks register, and each client returns only to its own.
+        clients = {}
+        for callback, label in HOSTED_CALLBACKS.items():
+            await auth.register_client(
+                OAuthClientInformationFull(
+                    client_id="packaging-" + label,
+                    redirect_uris=[AnyUrl(callback)],
+                    token_endpoint_auth_method="none",
+                )
+            )
+            clients[callback] = await auth.get_client("packaging-" + label)
+            assert str(clients[callback].validate_redirect_uri(None)) == callback
+        assert set(clients) == {CLAUDE_CALLBACK, CHATGPT_CALLBACK}
+        try:
+            clients[CLAUDE_CALLBACK].validate_redirect_uri(AnyUrl(CHATGPT_CALLBACK))
+        except InvalidRedirectUriError:
+            pass
+        else:
+            raise AssertionError("A Claude client was permitted ChatGPT's callback")
         assert "Content-Security-Policy" in consent
         assert BoundedH11Protocol.max_connections > 0
         print(json.dumps({"ok": True, "fastmcp": version("fastmcp"), "mcp": version("mcp")}))
