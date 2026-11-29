@@ -1,28 +1,12 @@
 # TODO
 
-## Extend OAuth MCP to ChatGPT
-
-`/oauth/mcp` currently permits only the hosted Claude callback. Extend it so
-ChatGPT can connect as an MCP client. Version 2.0.0 removed the ChatGPT Actions
-interface, so ChatGPT has no supported access until this lands:
-
-- Confirm the redirect URIs and client registration method (DCR or CIMD) that
-  ChatGPT uses.
-- Add them to an exact-match redirect allowlist without opening loopback or
-  wildcard redirects.
-- Cover the new client in the OAuth E2E suite and validate it on a live
-  deployment.
-- Update the connector guide and the documents that state Claude-only support,
-  and restore ChatGPT in the site name, README, package and MCP Registry
-  descriptions once it works.
-
 ## Add semantic search
 
 Search is keyword-only today. Joplin Desktop 3.7 added semantic search
 (Beta), but only in the desktop app: it is not available in Joplin Terminal,
 which the headless service runs, and the Data API does not expose it. Hosted
-Claude therefore cannot search by meaning. Build the same capability into the
-adapter so it also works headless.
+Claude and ChatGPT therefore cannot search by meaning. Build the same
+capability into the adapter so it also works headless.
 
 Joplin's implementation is the reference design
 ([spec](https://joplinapp.org/help/dev/spec/ai_embeddings)):

@@ -45,7 +45,7 @@ owned by [`CLI-001`](../contracts/CLI.md#cli-001-json-output-is-deterministic-an
   "success": true,
   "exit_code": 0,
   "code": "OK",
-  "tool_version": "2.0.0",
+  "tool_version": "2.1.0",
   "workspace": "/abs/path/notes"
 }
 ```
@@ -217,9 +217,10 @@ split by purpose between [MCP API](MCP_API.md) and
 ### GitHub OAuth on the existing MCP listener
 
 `mcp serve --github-oauth` enables GitHub OAuth at `/oauth/mcp` on the existing
-listener for hosted Claude, the only permitted OAuth client. Configure it with
-the individual flags below. OAuth requires `--auth-token-file` even on loopback.
-It ships in the standard package and native executables. See [Claude connector setup](CLAUDE_CONNECTOR.md).
+listener for hosted Claude and ChatGPT, the only permitted OAuth clients.
+Configure it with the individual flags below. OAuth requires
+`--auth-token-file` even on loopback. It ships in the standard package and
+native executables. See [connector setup](CLAUDE_CONNECTOR.md).
 
 - `mcp github-user-id --login USER [--json]` resolves a public GitHub username
   through GitHub's HTTPS API during setup. Save the returned numeric ID.

@@ -240,17 +240,21 @@ def main(executable: Path) -> None:
         try:
             linked = True
             start(True)
-            assert (
-                request(
-                    "/register",
-                    {
-                        "client_name": "private-registration-canary",
-                        "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
-                        "token_endpoint_auth_method": "none",
-                    },
-                )[0]
-                == 201
-            )
+            for callback in (
+                "https://claude.ai/api/mcp/auth_callback",
+                "https://chatgpt.com/connector_platform_oauth_redirect",
+            ):
+                assert (
+                    request(
+                        "/register",
+                        {
+                            "client_name": "private-registration-canary",
+                            "redirect_uris": [callback],
+                            "token_endpoint_auth_method": "none",
+                        },
+                    )[0]
+                    == 201
+                ), callback
             control("stop", unit_name)
             assert (
                 control("show", unit_name, "--property=Result").stdout.strip() == "Result=success"

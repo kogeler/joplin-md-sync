@@ -37,6 +37,17 @@ def test_only_whitelisted_and_valid_values_are_written(clock, caplog) -> None:
     ]
 
 
+def test_registrations_are_labelled_and_throttled_per_hosted_callback(clock, caplog) -> None:
+    caplog.set_level(logging.INFO, logger=oauth_audit.AUDIT_LOGGER)
+    oauth_audit.audit("client_registered", client="claude-client", callback="claude", pending=1)
+    oauth_audit.audit("client_registered", client="chatgpt-client", callback="chatgpt", pending=2)
+    oauth_audit.audit("client_registered", client="flood-client", callback="chatgpt", pending=3)
+    assert lines(caplog) == [
+        "oauth_audit event=client_registered client=claude-c callback=claude pending=1",
+        "oauth_audit event=client_registered client=chatgpt- callback=chatgpt pending=2",
+    ]
+
+
 def test_anonymous_events_are_throttled_with_suppressed_counts(clock, caplog) -> None:
     caplog.set_level(logging.INFO, logger=oauth_audit.AUDIT_LOGGER)
     for _ in range(3):

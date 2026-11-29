@@ -41,6 +41,7 @@ EVENTS: dict[str, tuple[int, int]] = {
 }
 FIELDS = (
     "client",
+    "callback",
     "reason",
     "bucket",
     "stage",
@@ -49,8 +50,8 @@ FIELDS = (
     "established",
     "pending",
 )
-# Separate windows per reason, bucket, stage and account.
-KEY_FIELDS = ("reason", "bucket", "stage", "github_id")
+# Separate windows per hosted callback, reason, bucket, stage and account.
+KEY_FIELDS = ("callback", "reason", "bucket", "stage", "github_id")
 CLIENT_PREFIX = 8
 VALUE = re.compile(r"[A-Za-z0-9_-]{1,32}")
 MAX_WINDOWS = 256

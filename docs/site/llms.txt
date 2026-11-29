@@ -1,9 +1,9 @@
-# Joplin MCP for Claude
+# Joplin MCP for Claude & ChatGPT
 
-> Open-source bridge that connects Claude and any MCP client to self-hosted
-> Joplin notes. OAuth for hosted Claude is built into the server (GitHub login,
-> no separate OAuth proxy); other clients use local stdio or Streamable HTTP
-> MCP. One installer sets up the complete headless Linux stack, and two-way
+> Open-source bridge that connects Claude, ChatGPT and any MCP client to
+> self-hosted Joplin notes. OAuth for hosted Claude and ChatGPT is built into
+> the server (GitHub login, no separate OAuth proxy); other clients use local
+> stdio or Streamable HTTP MCP. One installer sets up the complete headless Linux stack, and two-way
 > Markdown sync makes broad changes reviewable.
 
 Canonical documentation: https://joplin-mcp.romancello.net/

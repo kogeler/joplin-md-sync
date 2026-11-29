@@ -221,7 +221,7 @@ def complete_setup_options(
             complete_sync_options(args, prompts)
         prompts.toggle("allow_remote_mcp", "Allow remote MCP connections?")
         if not args.no_github_oauth:
-            prompts.toggle("github_oauth", "Enable GitHub OAuth for Claude?")
+            prompts.toggle("github_oauth", "Enable GitHub OAuth for Claude and ChatGPT?")
         prompts.toggle("enable_linger", "Enable user services after logout?")
         prompts.toggle("no_enable_service", "Enable automatic service startup?", inverted=True)
         prompts.toggle("no_start_service", "Start services after setup?", inverted=True)

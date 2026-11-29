@@ -45,6 +45,44 @@ quarantine to keep local failures inspectable.
 - Generated documentation is public and must contain no credentials or live
   note data.
 
+## Hosted OAuth clients
+
+OAuth admits Claude and ChatGPT through two exact callbacks; the reasons
+behind `SEC-008` are:
+
+- **Callbacks are fixed in code.** Each callback belongs to an assistant's
+  own service and only limits where authorization codes may go. Every sign-in
+  still needs the owner's consent, the owner's browser for the GitHub login and
+  the configured GitHub account. A setting to admit only one assistant would
+  add configuration without closing an attack path, so none exists.
+- **Each client keeps its own callback.** FastMCP accepts any permitted
+  callback for any client, and the MCP SDK redirects request errors before the
+  provider runs. The service's client object therefore validates every
+  redirect itself, so a client registered for one assistant never sends a code,
+  or an error carrying its `state`, to the other.
+- **ChatGPT's callback is shared by all its users.** Anyone can create a
+  ChatGPT connection to this server and send the owner its sign-in link; the
+  Claude callback has the same property. The defences are the consent warning,
+  which names the expected credentials address, the binding of consent to the
+  browser that completes the GitHub login, and RFC 9207 `iss`, which lets the
+  assistant reject a response from a different authorization server.
+- **No per-connection callback.** Without issuer identification ChatGPT uses
+  `https://chatgpt.com/connector/oauth/{callback_id}`. Accepting it would need
+  a prefix pattern, so the service advertises and sends `iss` instead and
+  rejects that form with its own audit reason.
+- **No client ID metadata documents.** CIMD would make the server fetch
+  arbitrary HTTPS documents, add `private_key_jwt` with JWKS retrieval, bypass
+  the pending/established registry and its capacity limits, and could move new
+  connections to client IDs the allowlist does not know. DCR covers both
+  assistants.
+- **Renewal while in use.** ChatGPT registers once per connection and does not
+  register again when the server forgets the client, so a fixed registration
+  lifetime would break a working connection. Every verified exchange renews
+  the record, so a registration lasts as long as its grant. A failed renewal
+  write is logged and retried on the next use instead of failing a refresh
+  whose grant GitHub already rotated. Unused registrations expire with their
+  grant, matching GitHub's own six-month refresh-token limit.
+
 ## Residual risk
 
 A process running as the same operating-system user can generally read that
