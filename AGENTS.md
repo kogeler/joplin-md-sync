@@ -1,8 +1,8 @@
 # joplin-md-sync Agent Runbook
 
 Safe two-way synchronization between Joplin and ordinary Markdown, with local
-stdio and HTTP MCP and built-in GitHub OAuth for hosted Claude as agent
-interfaces. Product guarantees are defined only by the
+stdio and HTTP MCP and built-in GitHub OAuth for hosted Claude and ChatGPT as
+agent interfaces. Product guarantees are defined only by the
 [contract catalog](docs/contracts/README.md). This runbook tells an agent how
 to operate the project safely; it does not replace those contracts.
 
@@ -56,9 +56,9 @@ Native release executables include Python.
 ## Install
 
 ```bash
-python -m pip install "joplin-md-sync==2.0.0"
+python -m pip install "joplin-md-sync==2.1.0"
 # or:
-pipx install "joplin-md-sync==2.0.0"
+pipx install "joplin-md-sync==2.1.0"
 python joplin-md-sync.pyz --help
 ./joplin-md-sync-linux-amd64 version
 ```
@@ -155,7 +155,7 @@ are in the [CLI](docs/contracts/CLI.md),
 
 Use the Markdown workspace for broad, reviewable transformations. Use MCP for
 immediate structured Joplin operations and the built-in GitHub OAuth interface
-for hosted Claude. Choose deliberately with
+for hosted Claude and ChatGPT. Choose deliberately with
 [Choose an agent interface](docs/user/AGENT_INTERFACES.md).
 
 The foreground server listens on `http://127.0.0.1:8765/mcp` by default and
@@ -178,7 +178,7 @@ readiness port and needs no bearer credential for those interfaces.
 Setup and operation:
 
 - [MCP API](docs/user/MCP_API.md)
-- [Claude connector](docs/user/CLAUDE_CONNECTOR.md)
+- [Claude and ChatGPT connector](docs/user/CLAUDE_CONNECTOR.md)
 - [Self-hosted deployment](docs/user/SELF_HOSTED.md)
 - [Joplin Headless Service](docs/user/JOPLIN_HEADLESS_SERVICE.md)
 

@@ -6,6 +6,41 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-11-29
+
+Hosted ChatGPT now connects to `/oauth/mcp` next to Claude through the same
+built-in GitHub OAuth. Upgrading an installation that already uses OAuth is
+enough: there is no new option, no state migration and no change to the GitHub
+OAuth App or the published routes, and existing Claude connections keep
+working.
+
+### Added
+
+- ChatGPT custom MCP servers sign in through `/oauth/mcp` with dynamic client
+  registration. The service permits exactly two callbacks,
+  `https://claude.ai/api/mcp/auth_callback` and
+  `https://chatgpt.com/connector_platform_oauth_redirect`. Each registration
+  names one of them and authorizes only with it. `--github-oauth` enables both
+  assistants together. ChatGPT's per-connection callbacks and client ID
+  metadata documents are rejected.
+- `client_registered` audit events name the assistant as `callback=claude` or
+  `callback=chatgpt`. A registration with a ChatGPT per-connection callback is
+  logged as `registration_rejected reason=chatgpt_connection_callback`.
+
+### Changed
+
+- An OAuth registration in use no longer expires: every sign-in and token
+  refresh renews it, so it lasts as long as its grant and Claude no longer
+  asks for a new sign-in every six months. A registration unused for about 184
+  days expires together with its grant.
+- The consent page asks the owner to check that the credentials address
+  belongs to the assistant being connected, and the installer asks "Enable
+  GitHub OAuth for Claude and ChatGPT?".
+- The site, README, package and MCP Registry entry are titled "Joplin MCP for
+  Claude & ChatGPT". One connector guide at the existing address covers both
+  assistants, and other pages link to it instead of repeating its steps.
+- FastMCP 4.2 is the minimum supported version.
+
 ## [2.0.0] - 2026-11-28
 
 This major release removes the ChatGPT Custom GPT Actions interface. OpenAI

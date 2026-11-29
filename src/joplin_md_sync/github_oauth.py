@@ -7,28 +7,29 @@ credentials directly on the MCP resource; OAuthProxy owns the grant binding.
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Mapping
 from contextvars import ContextVar, Token
-from types import TracebackType
+from types import MappingProxyType, TracebackType
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import httpx2
 from fastmcp.server.auth import OAuthProxy, TokenVerifier
 from fastmcp.server.auth.auth import AccessToken
+from fastmcp.server.auth.oauth_proxy.models import ProxyDCRClient
 from fastmcp.server.auth.oauth_proxy.upstream import AsyncOAuth2Client, OAuthError
 from fastmcp.utilities.ui import create_secure_html_response
 from key_value.aio.protocols import AsyncKeyValue
 from mcp.server.auth.provider import (
     AuthorizationCode,
-    AuthorizationParams,
-    AuthorizeError,
     RefreshToken,
     RegistrationError,
     TokenError,
 )
-from mcp.shared.auth import OAuthClientInformationFull, OAuthToken
+from mcp.shared.auth import InvalidRedirectUriError, OAuthClientInformationFull, OAuthToken
+from pydantic import AnyUrl
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, RedirectResponse
 
@@ -39,6 +40,17 @@ GITHUB_AUTHORIZE_URL = "https://github.com/login/oauth/authorize"
 GITHUB_TOKEN_URL = "https://github.com/login/oauth/access_token"
 GITHUB_USER_URL = "https://api.github.com/user"
 CLAUDE_CALLBACK = "https://claude.ai/api/mcp/auth_callback"
+# ChatGPT returns to this stable callback only from authorization servers that
+# advertise and send the RFC 9207 `iss` parameter, which OAuthProxy does.
+CHATGPT_CALLBACK = "https://chatgpt.com/connector_platform_oauth_redirect"
+# Without issuer identification ChatGPT uses one callback per connection. No
+# exact allowlist can name it, so it is rejected with a distinct audit reason.
+CHATGPT_CONNECTION_CALLBACK = "https://chatgpt.com/connector/oauth/"
+# Every permitted downstream callback, exactly, with its audit label.
+HOSTED_CALLBACKS: Mapping[str, str] = MappingProxyType(
+    {CLAUDE_CALLBACK: "claude", CHATGPT_CALLBACK: "chatgpt"}
+)
+CALLBACK_REJECTED = "Only the hosted Claude and ChatGPT callbacks are permitted"
 GITHUB_CLIENT_AUTH_METHOD = "client_secret_post"
 REGISTRY_COLLECTION = "joplin-registration-limit"
 REGISTRY_KEY = "clients"
@@ -55,7 +67,9 @@ CONSENT_WARNING = (
     b'<div role="alert" style="margin:0 0 16px;padding:12px 16px;border-radius:8px;'
     b'border:1px solid #fca5a5;background:#fef2f2;color:#7f1d1d;text-align:left">'
     b"<strong>Only continue if you started this.</strong> Allow access only if you "
-    b"began connecting Claude to this Joplin server yourself in the last few minutes. "
+    b"began connecting Claude or ChatGPT to this Joplin server yourself in the last "
+    b"few minutes, and the address credentials will be sent to belongs to that "
+    b"assistant: claude.ai for Claude, chatgpt.com for ChatGPT. "
     b"The application name on this page is supplied by the requester and is not "
     b"verified. If someone sent you this link, choose Deny.</div>"
 )
@@ -293,6 +307,20 @@ class GitHubTokenClient(AsyncOAuth2Client):
         )
 
 
+class HostedClient(ProxyDCRClient):
+    """A registered client that the service redirects only to its own callback.
+
+    With allowlist patterns, FastMCP accepts any permitted callback for any
+    client, and the SDK redirects request errors before the provider runs.
+    """
+
+    def validate_redirect_uri(self, redirect_uri: AnyUrl | None) -> AnyUrl:
+        callback = hosted_callback(self.redirect_uris)
+        if callback is None or (redirect_uri is not None and str(redirect_uri) != callback):
+            raise InvalidRedirectUriError(CALLBACK_REJECTED)
+        return AnyUrl(callback)
+
+
 class OwnerGitHubOAuth(OAuthProxy):
     """Single-owner OAuth, with serialized one-time exchanges and access checks."""
 
@@ -326,7 +354,7 @@ class OwnerGitHubOAuth(OAuthProxy):
             token_verifier=self.identity,
             base_url=base_url,
             redirect_path="/auth/callback",
-            allowed_client_redirect_uris=[CLAUDE_CALLBACK],
+            allowed_client_redirect_uris=sorted(HOSTED_CALLBACKS),
             valid_scopes=["read:user"],
             client_storage=storage,
             jwt_signing_key=signing_key,
@@ -342,14 +370,6 @@ class OwnerGitHubOAuth(OAuthProxy):
     def _create_upstream_oauth_client(self) -> GitHubTokenClient:
         return GitHubTokenClient(self.github_client_id, self.github_client_secret, self.identity)
 
-    async def authorize(
-        self, client: OAuthClientInformationFull, params: AuthorizationParams
-    ) -> str:
-        if str(params.redirect_uri) != CLAUDE_CALLBACK:
-            record_fault(400, "invalid_request", "Only the hosted Claude callback is permitted")
-            raise AuthorizeError("invalid_request", "Only the hosted Claude callback is permitted")
-        return await super().authorize(client, params)
-
     async def get_client(self, client_id: str) -> OAuthClientInformationFull | None:
         # Disable the library's convenience synthesis of the upstream App ID:
         # this interface uses registered downstream clients only.
@@ -359,23 +379,22 @@ class OwnerGitHubOAuth(OAuthProxy):
         if entry is None or _pending_expired(entry, time.time()):
             return None
         client = await super().get_client(client_id)
-        if client is not None and (
-            not client.redirect_uris
-            or any(str(uri) != CLAUDE_CALLBACK for uri in client.redirect_uris)
-        ):
+        if client is None or hosted_callback(client.redirect_uris) is None:
             return None
-        return client
+        return HostedClient.model_validate(client.model_dump())
 
     async def register_client(self, client_info: OAuthClientInformationFull) -> None:
         # The SDK's redirect pattern matching tolerates extra query parameters.
-        # This service permits only the exact hosted Claude callback.
-        if not client_info.redirect_uris or any(
-            str(uri) != CLAUDE_CALLBACK for uri in client_info.redirect_uris
-        ):
-            audit("registration_rejected", reason="redirect_uri")
-            raise RegistrationError(
-                "invalid_redirect_uri", "Only the hosted Claude callback is permitted"
+        # This service permits exactly one hosted callback per client.
+        callback = hosted_callback(client_info.redirect_uris)
+        if callback is None:
+            requested = [str(uri) for uri in client_info.redirect_uris or ()]
+            per_connection = any(uri.startswith(CHATGPT_CONNECTION_CALLBACK) for uri in requested)
+            audit(
+                "registration_rejected",
+                reason="chatgpt_connection_callback" if per_connection else "redirect_uri",
             )
+            raise RegistrationError("invalid_redirect_uri", CALLBACK_REJECTED)
         client_id = client_info.client_id
         assert client_id is not None
         async with asyncio.timeout(9), self._exchange_lock:
@@ -402,6 +421,7 @@ class OwnerGitHubOAuth(OAuthProxy):
         audit(
             "client_registered",
             client=client_id,
+            callback=HOSTED_CALLBACKS[callback],
             pending=sum(entry["state"] == "pending" for entry in registry.values()),
         )
 
@@ -481,18 +501,32 @@ class OwnerGitHubOAuth(OAuthProxy):
         return True
 
     async def _establish(self, client_id: str) -> None:
-        registry = await self._client_registry()
-        entry = registry.get(client_id)
-        if entry is None or entry["state"] == "established":
+        """Promote a client after owner login and renew it on every verified use.
+
+        `since` records the promotion or last renewal. Writing the client
+        record and the registry again gives both the full state lifetime, so a
+        registration lasts as long as the grant it serves.
+        """
+        if client_id not in await self._client_registry():
             return
         stored = await self._client_store.get(key=client_id)
         if stored is None:
             return
-        # Promotion restores the normal record lifetime after owner login.
         await self._client_store.put(key=client_id, value=stored)
+        registry = await self._client_registry()
         await self._save_registry(
             {**registry, client_id: {"state": "established", "since": int(time.time())}}
         )
+
+    async def _renew(self, client_id: str) -> None:
+        # GitHub has already rotated the grant: a failed write must not cost
+        # the client its new tokens. The next verified use renews again.
+        try:
+            await self._establish(client_id)
+        except Exception as exc:
+            logging.getLogger("joplin_md_sync.oauth").warning(
+                "OAuth registration renewal failed (%s)", type(exc).__name__
+            )
 
     async def _extract_upstream_claims(self, idp_tokens: dict[str, Any]) -> dict[str, Any]:
         if await self.identity.verify_token(idp_tokens["access_token"]) is None:
@@ -540,7 +574,7 @@ class OwnerGitHubOAuth(OAuthProxy):
                 tokens = await super().exchange_refresh_token(client, refresh_token, scopes)
             # A verified refresh proves the grant came from an owner login.
             if await self._established_capacity(client.client_id):
-                await self._establish(client.client_id)
+                await self._renew(client.client_id)
             audit("refresh_succeeded", client=client.client_id)
             return tokens
 
@@ -597,6 +631,15 @@ class OwnerGitHubOAuth(OAuthProxy):
         else:
             audit("callback_rejected", reason="upstream_error")
         return response
+
+
+def hosted_callback(redirect_uris: Iterable[object] | None) -> str | None:
+    """The one permitted callback that all of a client's redirect URIs name."""
+    requested = {str(uri) for uri in redirect_uris or ()}
+    if len(requested) != 1:
+        return None
+    (callback,) = requested
+    return callback if callback in HOSTED_CALLBACKS else None
 
 
 def _pending_expired(entry: dict[str, Any], now: float) -> bool:

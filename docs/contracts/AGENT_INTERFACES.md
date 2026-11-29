@@ -1,6 +1,6 @@
 ---
 title: "MCP and OAuth interface contract"
-description: "Normative MCP and Claude OAuth behavior: shared tool registry, transports, authentication, rate limits and resource limits."
+description: "Normative MCP and OAuth behavior for Claude and ChatGPT: shared tool registry, transports, authentication, rate limits and resource limits."
 ---
 
 <!-- Copyright (c) 2026 kogeler. SPDX-License-Identifier: MIT. -->
