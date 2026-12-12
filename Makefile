@@ -49,6 +49,7 @@ PYTHON_DOCS := $(VENV_DOCS)/$(BIN)/python
 PYTHON_PACKAGE := $(VENV_PACKAGE)/$(BIN)/python
 PYTHON_TEST := $(VENV_TEST)/$(BIN)/python
 ARTIFACTS := .artifacts
+AUDIT_BASE_REF ?=
 RELEASE_NOTES := $(ARTIFACTS)/release-notes.md
 DOCS_SITE_URL := https://joplin-mcp.romancello.net/
 DOCS_SCREENSHOTS ?= $(ARTIFACTS)/docs-screenshots
@@ -221,10 +222,11 @@ test-service-live: ## real Terminal installation and offline S3 round trip in an
 	$(CONTAINER) run --rm --network=none \
 		-v "$(CURDIR):/workspace:ro" localhost/joplin-service-acceptance
 
+# Without AUDIT_BASE_REF every advisory fails unless it has an exact reviewed
+# exception; with a base commit only advisories the change introduces fail.
 audit: venv-dev $(UV_TOOL) ## audit a native export of every locked dependency group
-	mkdir -p $(ARTIFACTS)/audit
-	$(UV) export --locked --all-groups --no-emit-project --format pylock.toml --output-file $(ARTIFACTS)/audit/pylock.toml > /dev/null
-	$(PYTHON_DEV) -m pip_audit --locked $(ARTIFACTS)/audit --strict --progress-spinner=off
+	$(PYTHON_DEV) .github/scripts/dependency_audit.py --uv '$(UV)' \
+		$(if $(AUDIT_BASE_REF),--base-ref '$(AUDIT_BASE_REF)')
 
 validate-actions: ## lint GitHub workflows in an immutable isolated image
 	@test -n "$(CONTAINER)" || { printf '%s\n' 'Podman or Docker is required' >&2; exit 1; }
@@ -276,7 +278,7 @@ release-inventory: zipapp checksums verify-release smoke-wheel smoke-zipapp rele
 check: lock-check lint typecheck bandit syntax test verify-release ## local source and native lock gates
 
 ci: lint typecheck bandit syntax test-full oauth-acceptance-report test-service-installer verify-release \
-	lock-check docs-audit validate-actions mcp-registry-check audit ## complete Linux CI contract
+	lock-check docs-audit validate-actions mcp-registry-check ## Linux CI quality contract; CI audits separately
 
 build: venv-package ## reproducibly build wheel and sdist into dist/
 	rm -rf dist build

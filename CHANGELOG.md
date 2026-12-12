@@ -6,6 +6,56 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-11-29
+
+Hosted ChatGPT now connects to `/oauth/mcp` next to Claude through the same
+built-in GitHub OAuth. Upgrading an installation that already uses OAuth is
+enough: there is no new option, no state migration and no change to the GitHub
+OAuth App or the published routes, and existing Claude connections keep
+working.
+
+### Added
+
+- ChatGPT custom MCP servers sign in through `/oauth/mcp` with dynamic client
+  registration. The service permits exactly two callbacks,
+  `https://claude.ai/api/mcp/auth_callback` and
+  `https://chatgpt.com/connector_platform_oauth_redirect`. Each registration
+  names one of them and authorizes only with it. `--github-oauth` enables both
+  assistants together. ChatGPT's per-connection callbacks and client ID
+  metadata documents are rejected.
+- `client_registered` audit events name the assistant as `callback=claude` or
+  `callback=chatgpt`. A registration with a ChatGPT per-connection callback is
+  logged as `registration_rejected reason=chatgpt_connection_callback`.
+
+### Changed
+
+- An OAuth registration in use no longer expires: every sign-in and token
+  refresh renews it, so it lasts as long as its grant and Claude no longer
+  asks for a new sign-in every six months. A registration unused for about 184
+  days expires together with its grant.
+- The consent page asks the owner to check that the credentials address
+  belongs to the assistant being connected, and the installer asks "Enable
+  GitHub OAuth for Claude and ChatGPT?".
+- The site, README, package and MCP Registry entry are titled "Joplin MCP for
+  Claude & ChatGPT". One connector guide at the existing address covers both
+  assistants, and other pages link to it instead of repeating its steps.
+- FastMCP 4.2 is the minimum supported version. The runtime accepts
+  `py-key-value-aio` 0.5 and `uvicorn` 0.56, and every locked runtime,
+  development, documentation and build dependency, the pinned uv and the
+  CodeQL action are updated to their current releases. Existing OAuth state
+  keeps its format and needs no migration.
+- A pull request's vulnerability audit fails only on advisories the change
+  introduces; advisories already in its base are reported as warnings. A
+  Dependabot update is therefore no longer blocked by an advisory in an
+  unrelated package. Pushes to `main` and releases still audit the complete
+  graph strictly, and an exact reviewed exception list replaces the
+  all-or-nothing result. Dependabot also waits a week before proposing a new
+  GitHub Actions release.
+- The workflow that copies `CHANGELOG.md` into pull-request descriptions runs
+  on `pull_request` instead of `pull_request_target`, which GitHub blocks in
+  public repositories. It writes only for branches of this repository; a pull
+  request from a fork keeps its description unchanged.
+
 ## [2.0.0] - 2026-11-28
 
 This major release removes the ChatGPT Custom GPT Actions interface. OpenAI
