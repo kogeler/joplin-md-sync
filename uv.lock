@@ -937,7 +937,7 @@ requires-dist = [
     { name = "h11", specifier = ">=0.16,<0.17" },
     { name = "httpx2", specifier = ">=2.16,<3" },
     { name = "mcp", specifier = ">=2.3,<2.4" },
-    { name = "py-key-value-aio", extras = ["filetree", "wrappers-encryption"], specifier = ">=0.4.6,<0.6" },
+    { name = "py-key-value-aio", extras = ["filetree", "wrappers-encryption"], specifier = ">=0.5.0,<0.6" },
     { name = "pydantic", specifier = ">=2.12,<3" },
     { name = "starlette", specifier = ">=1.10,<2" },
     { name = "uvicorn", specifier = ">=0.54,<0.57" },
