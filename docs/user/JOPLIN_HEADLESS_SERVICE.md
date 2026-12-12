@@ -1,14 +1,14 @@
 ---
 title: "Run Joplin headless on a Linux server"
-description: "One installer runs Joplin headless on a Linux server, synced with Nextcloud, S3, Joplin Server or Dropbox, with MCP and Claude OAuth access."
+description: "One installer runs Joplin headless on a Linux server, synced with Nextcloud, S3, Joplin Server or Dropbox, with MCP and OAuth for Claude and ChatGPT."
 ---
 
 # Joplin Headless Service
 
 Run Joplin on a Linux server without a desktop, sync it with your other Joplin
-clients, and connect Claude or any MCP client. One installer sets up Joplin
-Terminal, recurrent sync, MCP, and the built-in GitHub OAuth for Claude from
-the values you enter.
+clients, and connect Claude, ChatGPT or any MCP client. One installer sets up
+Joplin Terminal, recurrent sync, MCP, and the built-in GitHub OAuth for Claude
+and ChatGPT from the values you enter.
 
 ## Quick runbook
 
@@ -152,7 +152,7 @@ curl --fail http://127.0.0.1:8765/readyz
 
 `/ping` should return `JoplinClipperServer`; `/readyz` should return HTTP 200.
 To use the result, configure an [MCP client](#mcp-integration) or
-[connect Claude](CLAUDE_CONNECTOR.md).
+[connect Claude or ChatGPT](CLAUDE_CONNECTOR.md).
 
 ## What is installed
 
@@ -162,7 +162,7 @@ create a Markdown workspace or need a desktop session.
 | Service | What it does | Default listener |
 | --- | --- | --- |
 | `joplin-terminal.service` | Runs Joplin Terminal, owns its profile, decrypts notes, and syncs every 5 minutes. | Joplin Data API: `127.0.0.1:41185` |
-| `joplin-md-sync.service` | Connects to that API and serves MCP and, when enabled, Claude OAuth. | MCP listener: `127.0.0.1:8765` |
+| `joplin-md-sync.service` | Connects to that API and serves MCP and, when enabled, OAuth for Claude and ChatGPT. | MCP listener: `127.0.0.1:8765` |
 
 There is no separate OAuth service. Both listeners are local by default. The
 installer does not configure a firewall, DNS, reverse proxy, or public HTTPS.
@@ -269,7 +269,7 @@ the profile is modified.
 | `--joplin-prefix PATH` | Program prefix. Default: `~/.local`. Does **not** relocate the profile, config, or state. | `JOPLIN_INSTALL_PREFIX` |
 | `--api-port PORT` | Private loopback API port, passed to both services. Default: `41185`. | `JOPLIN_API_PORT` |
 | `--mcp-port PORT` | Shared MCP and OAuth port. Default: `8765`; must differ from the API port. Both ports accept `1..65535`. | `JOPLIN_MCP_PORT` |
-| `--github-oauth` | Enable built-in GitHub OAuth on the existing port. Upgrade preserves installed settings. See [Claude setup](CLAUDE_CONNECTOR.md). | `JOPLIN_GITHUB_OAUTH` (`1`, `true` or `yes`; `0`, `false` or `no` acts as `--no-github-oauth`; other values are rejected) |
+| `--github-oauth` | Enable built-in GitHub OAuth on the existing port. Upgrade preserves installed settings. See [connector setup](CLAUDE_CONNECTOR.md). | `JOPLIN_GITHUB_OAUTH` (`1`, `true` or `yes`; `0`, `false` or `no` acts as `--no-github-oauth`; other values are rejected) |
 | `--github-oauth-public-url URL` | Public HTTPS origin for discovery and callbacks; same setting as the service CLI. | `JOPLIN_GITHUB_OAUTH_PUBLIC_URL` |
 | `--github-oauth-client-id ID` | GitHub OAuth App Client ID; same setting as the service CLI. | `JOPLIN_GITHUB_OAUTH_CLIENT_ID` |
 | `--github-oauth-client-secret-file PATH` | Protected Client Secret file. Default: hidden prompt, saved under `oauth-secrets/`. | `JOPLIN_GITHUB_OAUTH_CLIENT_SECRET_FILE` |
@@ -391,12 +391,12 @@ preflight before replacing a healthy service.
 For a build without a candidate prerelease, such as a fork pull request or a
 local `make standalone`, serve the executable from a local release layout. For
 Linux amd64, place `joplin-md-sync-linux-amd64` in
-`$HOME/joplin-candidate/download/v2.0.0/`, using the version it reports, then
+`$HOME/joplin-candidate/download/v2.1.0/`, using the version it reports, then
 run:
 
 ```bash
 candidate_root="$HOME/joplin-candidate"
-candidate_version='2.0.0'
+candidate_version='2.1.0'
 candidate_asset='joplin-md-sync-linux-amd64'
 (cd "$candidate_root/download/v$candidate_version" && sha256sum "$candidate_asset" > SHA256SUMS.txt)
 candidate_url=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve().as_uri())' "$candidate_root")
@@ -716,7 +716,7 @@ Or run the remote command from the quick runbook with only `--upgrade` after
 
 ```bash
 python3 install_joplin_terminal.py --upgrade \
-  --joplin-version 3.7.1 --joplin-md-sync-version 2.0.0
+  --joplin-version 3.7.1 --joplin-md-sync-version 2.1.0
 ```
 
 The installer resolves versions and downloads, verifies and smoke-tests a
@@ -873,7 +873,7 @@ are in the [service contract](../contracts/SERVICE.md).
 Already running Joplin Desktop? Do not install a second profile merely to get
 MCP. Use [local stdio or HTTP MCP](MCP_API.md),
 [self-hosted deployment](SELF_HOSTED.md), and the
-[Claude connector](CLAUDE_CONNECTOR.md) instead.
+[Claude and ChatGPT connector](CLAUDE_CONNECTOR.md) instead.
 
 ### Windows autostart
 

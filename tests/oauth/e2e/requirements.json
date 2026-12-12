@@ -61,13 +61,20 @@
       ]
     },
     "T09": {
-      "description": "Exact callback and safe DCR metadata",
+      "description": "Exact callbacks and safe DCR metadata",
       "cases": [
         "test_oauth_security.py::test_redirect_allowlist_is_exact[http://claude.ai/api/mcp/auth_callback]",
         "test_oauth_security.py::test_redirect_allowlist_is_exact[https://claude.ai/api/mcp/auth_callback/]",
         "test_oauth_security.py::test_redirect_allowlist_is_exact[https://claude.ai/api/mcp/auth_callback?x=1]",
         "test_oauth_security.py::test_redirect_allowlist_is_exact[https://attacker.invalid/callback]",
         "test_oauth_security.py::test_redirect_allowlist_is_exact[http://localhost/callback]",
+        "test_oauth_security.py::test_redirect_allowlist_is_exact[http://chatgpt.com/connector_platform_oauth_redirect]",
+        "test_oauth_security.py::test_redirect_allowlist_is_exact[https://chatgpt.com/connector_platform_oauth_redirect/]",
+        "test_oauth_security.py::test_redirect_allowlist_is_exact[https://chatgpt.com/connector_platform_oauth_redirect?x=1]",
+        "test_oauth_security.py::test_redirect_allowlist_is_exact[https://chatgpt.com/connector/oauth/fixture-connection]",
+        "test_oauth_security.py::test_redirect_allowlist_is_exact[https://www.chatgpt.com/connector_platform_oauth_redirect]",
+        "test_oauth_security.py::test_redirect_allowlist_is_exact[https://chat.openai.com/connector_platform_oauth_redirect]",
+        "test_oauth_security.py::test_redirect_allowlist_is_exact[https://chatgpt.com.attacker.invalid/connector_platform_oauth_redirect]",
         "test_oauth_security.py::test_dcr_metadata_is_escaped_and_never_fetched"
       ]
     },
@@ -254,6 +261,12 @@
         "test_oauth_flow.py::test_owner_crud_refresh_restart_and_revoke",
         "test_oauth_flow.py::test_foreign_github_account_cannot_issue_access_or_mutate",
         "test_oauth_flow.py::test_invalid_pkce_state_code_replay_and_redirect"
+      ]
+    },
+    "T27": {
+      "description": "Claude and ChatGPT share one service, each bound to its own callback",
+      "cases": [
+        "test_oauth_flow.py::test_claude_and_chatgpt_share_one_service_without_configuration"
       ]
     }
   },

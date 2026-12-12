@@ -30,6 +30,11 @@ import urllib.request
 from pathlib import Path
 
 ORIGIN = "https://oauth-smoke.invalid"
+# Spelled out rather than imported: the artifact under test must accept both.
+HOSTED_CALLBACKS = (
+    "https://claude.ai/api/mcp/auth_callback",
+    "https://chatgpt.com/connector_platform_oauth_redirect",
+)
 REPO = Path(__file__).resolve().parents[1]
 PROBE = REPO / "tests" / "oauth" / "packaging_probe.py"
 
@@ -197,38 +202,51 @@ def smoke(command: list[str]) -> None:
                 assert "oauth-protected-resource" in headers["WWW-Authenticate"]
                 status, _, raw = request("/.well-known/oauth-protected-resource/oauth/mcp")
                 assert status == 200 and json.loads(raw)["resource"] == ORIGIN + "/oauth/mcp"
-                status, _, raw = request(
+                # ChatGPT uses its stable callback only with RFC 9207 support.
+                status, _, raw = request("/.well-known/oauth-authorization-server")
+                assert status == 200
+                assert json.loads(raw)["authorization_response_iss_parameter_supported"] is True
+                status, _, _ = request(
                     "/register",
                     {
-                        "client_name": "Artifact <fixture>",
-                        "redirect_uris": ["https://claude.ai/api/mcp/auth_callback"],
+                        "redirect_uris": ["https://chatgpt.com/connector/oauth/fixture"],
                         "token_endpoint_auth_method": "none",
                     },
                 )
-                assert status == 201
+                assert status == 400
                 challenge = (
                     base64.urlsafe_b64encode(hashlib.sha256(b"x" * 64).digest())
                     .rstrip(b"=")
                     .decode()
                 )
-                query = urllib.parse.urlencode(
-                    {
-                        "client_id": json.loads(raw)["client_id"],
-                        "redirect_uri": "https://claude.ai/api/mcp/auth_callback",
-                        "response_type": "code",
-                        "scope": "read:user",
-                        "state": "fixture-state",
-                        "code_challenge_method": "S256",
-                        "code_challenge": challenge,
-                        "resource": ORIGIN + "/oauth/mcp",
-                    }
-                )
-                status, headers, _ = request("/authorize?" + query)
-                assert status == 302
-                consent_path = urllib.parse.urlsplit(headers["Location"])
-                status, _, page = request(consent_path.path + "?" + consent_path.query)
-                assert status == 200 and b"csrf_token" in page
-                assert b"Artifact <fixture>" not in page
+                for callback in HOSTED_CALLBACKS:
+                    status, _, raw = request(
+                        "/register",
+                        {
+                            "client_name": "Artifact <fixture>",
+                            "redirect_uris": [callback],
+                            "token_endpoint_auth_method": "none",
+                        },
+                    )
+                    assert status == 201, callback
+                    query = urllib.parse.urlencode(
+                        {
+                            "client_id": json.loads(raw)["client_id"],
+                            "redirect_uri": callback,
+                            "response_type": "code",
+                            "scope": "read:user",
+                            "state": "fixture-state",
+                            "code_challenge_method": "S256",
+                            "code_challenge": challenge,
+                            "resource": ORIGIN + "/oauth/mcp",
+                        }
+                    )
+                    status, headers, _ = request("/authorize?" + query)
+                    assert status == 302, callback
+                    consent_path = urllib.parse.urlsplit(headers["Location"])
+                    status, _, page = request(consent_path.path + "?" + consent_path.query)
+                    assert status == 200 and b"csrf_token" in page
+                    assert b"Artifact <fixture>" not in page
         print("OAuth off/on, legacy routes, discovery, encrypted DCR and consent: OK")
 
 

@@ -275,7 +275,7 @@ class WizardProcessTests(unittest.TestCase):
             ("Sync backend", target),
             *target_answers,
             ("Allow remote MCP connections?", ""),
-            ("Enable GitHub OAuth for Claude?", ""),
+            ("Enable GitHub OAuth for Claude and ChatGPT?", ""),
             ("Enable user services after logout?", ""),
             ("Enable automatic service startup?", ""),
             ("Start services after setup?", ""),

@@ -1,6 +1,6 @@
 ---
-title: "Joplin MCP server for Claude and AI agents"
-description: "Self-hosted Joplin MCP server with built-in OAuth for hosted Claude, local and HTTP MCP, a headless Linux service and Markdown sync."
+title: "Joplin MCP server for Claude, ChatGPT and AI agents"
+description: "Self-hosted Joplin MCP server with built-in OAuth for hosted Claude and ChatGPT, local and HTTP MCP, a headless Linux service and Markdown sync."
 template: home.html
 hide:
   - navigation
@@ -9,18 +9,19 @@ hide:
 
 <section class="home-hero">
   <div class="home-shell home-hero__content">
-    <p class="home-kicker" data-reveal>Hosted Claude <span></span> Local &amp; HTTP MCP <span></span> Self-hosted Joplin</p>
-    <h1 data-reveal>Joplin MCP for Claude</h1>
+    <p class="home-kicker" data-reveal>Hosted Claude &amp; ChatGPT <span></span> Local &amp; HTTP MCP <span></span> Self-hosted Joplin</p>
+    <h1 data-reveal>Joplin MCP for Claude &amp; ChatGPT</h1>
     <p class="home-hero__lead" data-reveal>
       Search, read, create, organize, and update your own Joplin notes from the
-      assistants you already use. Connect Claude with a GitHub login, launch a
+      assistants you already use. Connect Claude or ChatGPT with a GitHub login,
+      launch a
       local MCP process over stdio with no listener, or deploy guarded HTTP
       interfaces while keeping Joplin, its sync target, and its Data API under
       your control.
     </p>
     <div class="home-actions" data-reveal>
       <a class="home-button home-button--primary" href="user/CLAUDE_CONNECTOR/">
-        Connect Claude
+        Connect Claude or ChatGPT
       </a>
       <a class="home-button home-button--secondary" href="user/MCP_API/#local-stdio">
         Connect local MCP
@@ -31,8 +32,8 @@ hide:
     </div>
     <ul class="home-highlights" data-reveal>
       <li>
-        <strong>Built-in OAuth for hosted Claude</strong>
-        Claude on claude.ai connects straight to Joplin on your own server
+        <strong>Built-in OAuth for Claude and ChatGPT</strong>
+        Hosted Claude and ChatGPT connect straight to Joplin on your own server
         through your GitHub login. OAuth is part of the server, so there is no
         separate OAuth proxy or gateway to deploy and configure.
       </li>
@@ -43,9 +44,9 @@ hide:
       </li>
       <li>
         <strong>One installer for the whole stack</strong>
-        A single command sets up headless Joplin, sync, MCP, and Claude
-        OAuth. It asks for the values it needs, hides secrets, generates
-        keys and tokens, and verifies the result.
+        A single command sets up headless Joplin, sync, MCP, and OAuth for
+        Claude and ChatGPT. It asks for the values it needs, hides secrets,
+        generates keys and tokens, and verifies the result.
       </li>
     </ul>
     <p class="home-proof" data-reveal>
@@ -61,7 +62,7 @@ hide:
       <div class="hero-console__flow" aria-label="Assistant to private Joplin data flow">
         <div class="flow-node flow-node--agent">
           <b>AI</b>
-          <div><strong>Claude or MCP</strong><small>Your chosen client</small></div>
+          <div><strong>Your assistant</strong><small>Claude, ChatGPT or MCP</small></div>
         </div>
         <div class="flow-link">
           <span>typed operations</span>
@@ -87,7 +88,7 @@ hide:
         <code class="console-result">{"success":true,"results":[{"title":"Migration runbook"}]}</code>
       </div>
       <div class="hero-console__checks">
-        <span><i></i> Claude connector</span>
+        <span><i></i> Claude &amp; ChatGPT</span>
         <span><i></i> Local stdio MCP</span>
         <span><i></i> MCP tool schemas</span>
         <span><i></i> Private Joplin API</span>
@@ -110,12 +111,13 @@ hide:
     <div class="value-columns">
       <article data-reveal>
         <span class="value-number">01</span>
-        <h3>Talk to your notes in Claude</h3>
+        <h3>Talk to your notes in Claude or ChatGPT</h3>
         <p>
-          Connect hosted Claude through your own GitHub login and let it search,
-          read, create, update, move, tag, and trash exact Joplin objects.
+          Connect hosted Claude or ChatGPT through your own GitHub login and let
+          it search, read, create, update, move, tag, and trash exact Joplin
+          objects.
         </p>
-        <a href="user/CLAUDE_CONNECTOR/">Connect Claude to Joplin &rarr;</a>
+        <a href="user/CLAUDE_CONNECTOR/">Connect Claude or ChatGPT &rarr;</a>
       </article>
       <article data-reveal>
         <span class="value-number">02</span>
@@ -131,7 +133,8 @@ hide:
         <h3>Run Joplin without a desktop</h3>
         <p>
           One interactive installer sets up Joplin Terminal, recurrent sync, MCP,
-          and Claude OAuth as coordinated rootless services on a Linux host.
+          and OAuth for Claude and ChatGPT as coordinated rootless services on a
+          Linux host.
         </p>
         <a href="user/JOPLIN_HEADLESS_SERVICE/">Deploy Joplin Headless Service &rarr;</a>
       </article>
@@ -150,7 +153,8 @@ hide:
         Joplin Desktop can expose its own MCP server on the Web Clipper port to
         clients on the same computer. Use this bridge when the assistant runs
         elsewhere, Joplin runs without a desktop, or a change needs review. Its
-        OAuth is built in, so reaching hosted Claude takes no extra proxy.
+        OAuth is built in, so reaching hosted Claude or ChatGPT takes no extra
+        proxy.
       </p>
     </div>
     <div class="compare-table" data-reveal>
@@ -159,7 +163,7 @@ hide:
           <tr><th scope="col"></th><th scope="col">Joplin's built-in MCP</th><th scope="col">joplin-md-sync</th></tr>
         </thead>
         <tbody>
-          <tr><th scope="row">Hosted assistants</th><td>Not reachable: clients must run on the same computer</td><td>Hosted Claude through built-in GitHub OAuth with no separate OAuth proxy</td></tr>
+          <tr><th scope="row">Hosted assistants</th><td>Not reachable: clients must run on the same computer</td><td>Hosted Claude and ChatGPT through built-in GitHub OAuth with no separate OAuth proxy</td></tr>
           <tr><th scope="row">Where it runs</th><td>Inside Joplin Desktop, which must stay open with the Web Clipper service</td><td>Beside Joplin Desktop, or headless on a Linux server with Joplin Terminal and recurrent sync</td></tr>
           <tr><th scope="row">Other MCP clients</th><td>Local clients through 127.0.0.1</td><td>Local stdio with no listener, or authenticated Streamable HTTP over HTTPS</td></tr>
           <tr><th scope="row">Setup</th><td>Switches in the desktop settings</td><td>One installer configures Joplin Terminal, sync, tokens, and OAuth from your answers</td></tr>
@@ -185,8 +189,8 @@ hide:
       <h2>Deploy the complete headless path.</h2>
       <p>
         One installer coordinates Joplin Terminal and the agent adapter. It asks
-        for the sync target, tokens, and the GitHub OAuth settings for Claude,
-        hides secrets, and checks the running services. You bring an HTTPS
+        for the sync target, tokens, and the GitHub OAuth settings, hides
+        secrets, and checks the running services. You bring an HTTPS
         hostname; the upstream Data API never needs to leave loopback.
       </p>
       <a class="text-link" href="user/SELF_HOSTED/">Review the deployment boundaries &rarr;</a>
@@ -196,8 +200,8 @@ hide:
         <li><span>1</span><div><strong>Choose storage</strong><small>Connect the headless profile to your existing Joplin sync target.</small></div></li>
         <li><span>2</span><div><strong>Install services</strong><small>Deploy Joplin Terminal and the shared MCP and OAuth adapter.</small></div></li>
         <li><span>3</span><div><strong>Publish safely</strong><small>Route only the authenticated MCP or OAuth paths through HTTPS.</small></div></li>
-        <li><span>4</span><div><strong>Connect your assistant</strong><small>Add the connector in Claude, or point an MCP client at the adapter.</small></div></li>
-        <li><span>5</span><div><strong>Use your notes</strong><small>Search and change current Joplin data from Claude or MCP.</small></div></li>
+        <li><span>4</span><div><strong>Connect your assistant</strong><small>Add the server in Claude or ChatGPT, or point an MCP client at the adapter.</small></div></li>
+        <li><span>5</span><div><strong>Use your notes</strong><small>Search and change current Joplin data from Claude, ChatGPT or MCP.</small></div></li>
       </ol>
       <div class="workflow-terminal" data-reveal>
         <div class="workflow-terminal__title">
@@ -217,7 +221,7 @@ install_joplin_terminal.py | python3 - \
 <b>OK</b>  joplin-terminal.service active
 <b>OK</b>  joplin-md-sync.service active
 <b>OK</b>  protected MCP bearer token created
-<b>OK</b>  GitHub OAuth for Claude enabled and verified</code></pre>
+<b>OK</b>  GitHub OAuth for Claude and ChatGPT verified</code></pre>
       </div>
     </div>
   </div>
@@ -232,12 +236,12 @@ install_joplin_terminal.py | python3 - \
       </div>
       <p>
         Both direct interfaces use the same validated operation registry. Choose
-        Claude for conversation, or MCP for any compatible client.
+        Claude or ChatGPT for conversation, or MCP for any compatible client.
       </p>
     </div>
     <div class="use-case-grid">
       <article class="use-case" data-reveal>
-        <span class="use-case__tag">Claude</span>
+        <span class="use-case__tag">Assistants</span>
         <h3>Search and synthesize your knowledge</h3>
         <p>Find the relevant Joplin notes, read only the selected results, and turn current private context into a focused answer.</p>
       </article>
@@ -285,7 +289,7 @@ install_joplin_terminal.py | python3 - \
     <div class="control-stack" data-reveal>
       <div class="control-layer">
         <span>Clients</span>
-        <strong>Claude <i>or</i> an MCP client</strong>
+        <strong>Claude, ChatGPT <i>or</i> an MCP client</strong>
         <small>Separate transports over one shared, validated operation registry</small>
       </div>
       <div class="control-layer">
@@ -376,10 +380,10 @@ install_joplin_terminal.py | python3 - \
   <div class="home-shell cta-layout" data-reveal>
     <div>
       <p class="section-label">Keep Joplin. Add the interfaces you need.</p>
-      <h2>Bring your private notes into Claude and MCP.</h2>
+      <h2>Bring your private notes into Claude, ChatGPT and MCP.</h2>
     </div>
     <div class="cta-actions">
-      <a class="home-button home-button--light" href="user/CLAUDE_CONNECTOR/">Connect Claude</a>
+      <a class="home-button home-button--light" href="user/CLAUDE_CONNECTOR/">Connect Claude or ChatGPT</a>
       <a class="home-button home-button--outline" href="user/AGENT_INTERFACES/">Compare interfaces</a>
     </div>
   </div>

@@ -352,6 +352,7 @@ def evaluate(
         "duplicate_cases": duplicates,
         "external_gates": dict(inventory.external),
         "live_github_claude": "not_run_requires_operator_credentials_and_browser",
+        "live_github_chatgpt": "not_run_requires_operator_credentials_and_browser",
     }
 
 

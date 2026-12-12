@@ -118,13 +118,25 @@ authorize an account. Issuance, refresh and protected requests MUST verify the
 current account via GitHub `/user` before downstream tokens are issued or a
 tool runs. An upstream grant that GitHub already rotated MUST be retained when
 that verification is temporarily unavailable, so the same downstream refresh
-can be retried. Only within-request positive caching is permitted. Downstream
-redirect URIs MUST exactly match the hosted Claude callback
-`https://claude.ai/api/mcp/auth_callback`; DCR, PKCE, consent/state and one-use
-code/refresh binding MUST remain enforced. Unverified registrations MUST stay
-pending with a bounded count and lifetime until an owner login establishes
-them; registration, token and browser-flow requests MUST have separate rate
-budgets. Client credentials MUST remain independent across OAuth, legacy MCP
+can be retried. Only within-request positive caching is permitted. Every
+redirect URI of a downstream registration MUST exactly match one and the same
+hosted callback after URL normalization (scheme and host case, default port),
+either `https://claude.ai/api/mcp/auth_callback` (Claude) or
+`https://chatgpt.com/connector_platform_oauth_redirect` (ChatGPT). The service
+MUST redirect a client, including its error responses, only to that exact
+callback. Patterns, loopback redirects
+and client ID metadata documents MUST NOT be accepted, and no setting MAY
+enable one hosted client without the other. Every authorization response MUST
+carry an `iss` equal to the advertised issuer, as the authorization server
+metadata states. DCR, PKCE, consent/state and one-use code/refresh binding
+MUST remain enforced. Unverified registrations MUST stay pending with a
+bounded count and lifetime until an owner login establishes them. Every
+verified code exchange or refresh MUST renew an established registration for
+the full state lifetime, so that it lasts as long as its grant and expires
+only when unused for that lifetime. A failed renewal write MUST NOT cost the
+client a refresh grant GitHub already rotated.
+Registration, token and browser-flow requests MUST have separate rate budgets.
+Client credentials MUST remain independent across OAuth, legacy MCP
 and Joplin, comparing the signing key as key material in every accepted
 encoding. Codes, credentials and note bodies MUST NOT enter application/SDK
 logs. GitHub expiring access and refresh token formats MUST be validated before
@@ -147,6 +159,15 @@ approval without that warning.
 - [`test_signing_key_reuse_is_rejected_in_any_accepted_encoding`](../../tests/oauth/unit/test_config.py) - `tests/oauth/unit/test_config.py::test_signing_key_reuse_is_rejected_in_any_accepted_encoding`
 - [`test_consent_page_warns_once_and_keeps_its_security_headers`](../../tests/oauth/integration/test_provider_flow.py) - `tests/oauth/integration/test_provider_flow.py::test_consent_page_warns_once_and_keeps_its_security_headers`
 - [`test_consent_page_without_its_heading_fails_closed`](../../tests/oauth/integration/test_provider_flow.py) - `tests/oauth/integration/test_provider_flow.py::test_consent_page_without_its_heading_fails_closed`
+- [`test_redirect_allowlist_is_exact`](../../tests/oauth/e2e/test_oauth_security.py) - `tests/oauth/e2e/test_oauth_security.py::test_redirect_allowlist_is_exact`
+- [`test_claude_and_chatgpt_share_one_service_without_configuration`](../../tests/oauth/e2e/test_oauth_flow.py) - `tests/oauth/e2e/test_oauth_flow.py::test_claude_and_chatgpt_share_one_service_without_configuration`
+- [`test_chatgpt_signs_in_next_to_claude`](../../tests/oauth/integration/test_provider_flow.py) - `tests/oauth/integration/test_provider_flow.py::test_chatgpt_signs_in_next_to_claude`
+- [`test_each_client_returns_only_to_its_own_hosted_callback`](../../tests/oauth/integration/test_provider_flow.py) - `tests/oauth/integration/test_provider_flow.py::test_each_client_returns_only_to_its_own_hosted_callback`
+- [`test_authorization_responses_identify_the_issuer`](../../tests/oauth/integration/test_provider_flow.py) - `tests/oauth/integration/test_provider_flow.py::test_authorization_responses_identify_the_issuer`
+- [`test_equivalent_callback_spellings_return_to_the_exact_callback`](../../tests/oauth/integration/test_provider_flow.py) - `tests/oauth/integration/test_provider_flow.py::test_equivalent_callback_spellings_return_to_the_exact_callback`
+- [`test_oauth_settings_never_select_a_hosted_assistant`](../../tests/oauth/unit/test_config.py) - `tests/oauth/unit/test_config.py::test_oauth_settings_never_select_a_hosted_assistant`
+- [`test_registration_lives_as_long_as_its_grant`](../../tests/oauth/integration/test_provider_flow.py) - `tests/oauth/integration/test_provider_flow.py::test_registration_lives_as_long_as_its_grant`
+- [`test_failed_renewal_keeps_the_rotated_grant`](../../tests/oauth/integration/test_provider_flow.py) - `tests/oauth/integration/test_provider_flow.py::test_failed_renewal_keeps_the_rotated_grant`
 
 ### `SEC-009` - OAuth state is private, encrypted and exclusively managed
 
@@ -173,9 +194,10 @@ token issuance, refresh success and replay, rejected resource tokens, rate
 limiting, GitHub outages and local resets as single-line audit events. Events
 MUST contain only a fixed name and whitelisted, validated fields, and MUST NOT
 contain tokens, codes, `state`, transaction or CSRF values, secrets, request
-content, client metadata or forwarded addresses. Anonymous-triggerable events
-MUST be throttled per event and reason with a suppressed count. Audit events
-MUST be visible at default service verbosity.
+content, client metadata or forwarded addresses; a registration names its
+hosted callback only as the fixed label `claude` or `chatgpt`.
+Anonymous-triggerable events MUST be throttled per event and validated field
+values, such as reason and callback, with a suppressed count. Audit events MUST be visible at default service verbosity.
 
 **Evidence:**
 
@@ -183,4 +205,5 @@ MUST be visible at default service verbosity.
 - [`test_foreign_github_account_cannot_issue_access_or_mutate`](../../tests/oauth/e2e/test_oauth_flow.py) - `tests/oauth/e2e/test_oauth_flow.py::test_foreign_github_account_cannot_issue_access_or_mutate`
 - [`test_only_whitelisted_and_valid_values_are_written`](../../tests/oauth/unit/test_audit.py) - `tests/oauth/unit/test_audit.py::test_only_whitelisted_and_valid_values_are_written`
 - [`test_anonymous_events_are_throttled_with_suppressed_counts`](../../tests/oauth/unit/test_audit.py) - `tests/oauth/unit/test_audit.py::test_anonymous_events_are_throttled_with_suppressed_counts`
+- [`test_registrations_are_labelled_and_throttled_per_hosted_callback`](../../tests/oauth/unit/test_audit.py) - `tests/oauth/unit/test_audit.py::test_registrations_are_labelled_and_throttled_per_hosted_callback`
 - [`test_cli_logging_shows_security_events_without_verbose`](../../tests/oauth/unit/test_audit.py) - `tests/oauth/unit/test_audit.py::test_cli_logging_shows_security_events_without_verbose`

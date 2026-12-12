@@ -61,23 +61,23 @@ only job-scoped OIDC write and MUST NOT receive a stored credential.
 - [`test_ci_preserves_project_specific_quality_and_platform_gates`](../../tests/unit/test_ci_policy.py) - `tests/unit/test_ci_policy.py::test_ci_preserves_project_specific_quality_and_platform_gates`
 - [`test_release_reuses_ci_and_writes_only_in_publish_job`](../../tests/unit/test_ci_policy.py) - `tests/unit/test_ci_policy.py::test_release_reuses_ci_and_writes_only_in_publish_job`
 - [`test_pages_validates_prs_and_confines_publish_permissions`](../../tests/unit/test_ci_policy.py) - `tests/unit/test_ci_policy.py::test_pages_validates_prs_and_confines_publish_permissions`
-- [`test_pr_body_is_the_only_pull_request_target_write_boundary`](../../tests/unit/test_ci_policy.py) - `tests/unit/test_ci_policy.py::test_pr_body_is_the_only_pull_request_target_write_boundary`
+- [`test_pr_body_writes_only_for_same_repository_pull_requests`](../../tests/unit/test_ci_policy.py) - `tests/unit/test_ci_policy.py::test_pr_body_writes_only_for_same_repository_pull_requests`
 - [`test_pypi_publication_uses_oidc_and_verified_shared_artifacts`](../../tests/unit/test_ci_policy.py) - `tests/unit/test_ci_policy.py::test_pypi_publication_uses_oidc_and_verified_shared_artifacts`
 
-### `CIR-004` - PR-body automation treats head content as data
+### `CIR-004` - PR-body automation writes only for same-repository branches
 
-**Contract:** PR-body automation MUST be the sole `pull_request_target`
-boundary, run only when a pull request changes `CHANGELOG.md`, grant
-pull-request write only to its job, execute only trusted default-branch code,
-read a bounded head changelog through the API as inert data, and mirror the
-newest populated section, normally `Unreleased`, without requiring a version
-change. It MUST replace only its single marker-delimited block, preserve manual
+**Contract:** PR-body automation MUST run on `pull_request` only when a pull
+request changes `CHANGELOG.md`, grant pull-request write only to its job, and
+write only for branches of this repository, so a fork never receives the write
+token and its body stays unchanged. No workflow may use `pull_request_target`.
+It MUST read the exact head's changelog as bounded data and mirror the newest
+populated section, normally `Unreleased`, without requiring a version change. It MUST replace only its single marker-delimited block, preserve manual
 body content, refuse a concurrently changed body, and reject malformed markers,
 missing entries, or oversized content.
 
 **Evidence:**
 
-- [`test_pr_body_is_the_only_pull_request_target_write_boundary`](../../tests/unit/test_ci_policy.py) - `tests/unit/test_ci_policy.py::test_pr_body_is_the_only_pull_request_target_write_boundary`
+- [`test_pr_body_writes_only_for_same_repository_pull_requests`](../../tests/unit/test_ci_policy.py) - `tests/unit/test_ci_policy.py::test_pr_body_writes_only_for_same_repository_pull_requests`
 - [`test_prefers_populated_unreleased_without_a_version_change`](../../tests/unit/test_pr_body.py) - `tests/unit/test_pr_body.py::test_prefers_populated_unreleased_without_a_version_change`
 - [`test_skips_empty_unreleased_and_preserves_manual_body`](../../tests/unit/test_pr_body.py) - `tests/unit/test_pr_body.py::test_skips_empty_unreleased_and_preserves_manual_body`
 - [`test_rejects_missing_release_entries`](../../tests/unit/test_pr_body.py) - `tests/unit/test_pr_body.py::test_rejects_missing_release_entries`

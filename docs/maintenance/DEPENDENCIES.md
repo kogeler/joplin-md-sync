@@ -55,6 +55,7 @@ make lock-check             # uv lock --check; no regeneration
 make refresh-dependencies   # uv lock --upgrade within declared requirements
 make check
 make ci
+make audit
 make smoke
 ```
 
@@ -77,9 +78,11 @@ test suite; native executables always use the lock.
 The root project uses `package-ecosystem: uv`. Dependabot updates direct and
 transitive packages together in one Python version-update group, with weekly
 checks, a seven-day version cooldown, one open version-update PR, and automatic
-rebasing. `versioning-strategy: increase-if-necessary` keeps in-range releases
+rebasing. Security updates are grouped as well, so no two Dependabot branches
+rewrite `uv.lock` at the same time. `versioning-strategy: increase-if-necessary` keeps in-range releases
 lock-only and raises a runtime upper bound in the same PR when a release falls
-outside it, so CI tests the new range before merge. Actions have their own group. GitHub security alerts and grouped
+outside it, so CI tests the new range before merge. Actions have their own
+group with the same cooldown. GitHub security alerts and grouped
 security updates remain enabled in repository settings; their queue is
 separate from the ordinary version-update schedule.
 
@@ -108,8 +111,23 @@ does not have an additional repository-specific validator.
 native `--locked` mode. This covers every locked platform variant, including
 Windows-only packages, rather than filtering a requirements file for the
 current Linux host. The export is ignored by Git and is never maintained
-independently. Vulnerability findings remain blocking; the CI dependency-review
-job is retained as well.
+independently.
+
+Without a base, every finding fails unless
+`.github/dependency-audit-exceptions.json` holds an exact reviewed exception
+for that package, version and advisory. CI audits pushes to `main`, release
+runs and manual runs this way, so `main` stays red until every advisory is
+fixed or excepted. A pull request passes `AUDIT_BASE_REF` and fails only on
+advisories its base graph does not already have; inherited advisories become
+warnings. A Dependabot update is therefore never blocked by an advisory in an
+unrelated package, and the grouped security update fixes that advisory in its
+own pull request. Stale exceptions are warnings in both modes. The CI
+dependency-review job is retained as well.
+
+```bash
+make audit                                # strict, as on main
+make audit AUDIT_BASE_REF=origin/main     # as on a pull request
+```
 
 See the official [uv/Dependabot integration](https://docs.astral.sh/uv/guides/integration/dependabot/)
 and [locking and syncing guide](https://docs.astral.sh/uv/concepts/projects/sync/).

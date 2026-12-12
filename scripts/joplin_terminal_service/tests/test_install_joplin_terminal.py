@@ -2425,7 +2425,7 @@ class ServiceLifecycleTests(unittest.TestCase):
             mcp_smoke.assert_called_once_with(8765, MCP_TOKEN)
 
     # Any release without ChatGPT Actions; tests must not repeat .version.
-    MIGRATION_VERSION = "2.1.0"
+    MIGRATION_VERSION = "2.0.1"
 
     @staticmethod
     def _upgrade_argv(root: Path, mcp_version: str, *extra: str) -> list[str]:

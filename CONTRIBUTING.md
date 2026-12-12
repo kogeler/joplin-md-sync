@@ -28,7 +28,8 @@ make venv-test    # .venvs/<key>/venv-test/    - cross-platform test tools
 make venv-package # .venvs/<key>/venv-package/ - cross-platform packaging tools
 make check        # lint + typecheck + full test suite
 make lock-check   # native uv validation, without rewriting the lock
-make ci           # complete Linux CI contract, including docs and security
+make ci           # Linux CI quality contract, including docs and workflow lint
+make audit        # strict vulnerability audit of every locked dependency group
 make package      # dist/: wheel, sdist, joplin-md-sync.pyz, SHA256SUMS.txt
 make smoke        # clean-venv install of the built wheel + CLI smoke tests
 make clean        # remove this host's environments and generated artifacts

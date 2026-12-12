@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 DEFAULT_REF = "main"
-BUNDLE_MANIFEST_SHA256 = "15df52522c55c70e6eee74ce291d0515afa5db27a08f42f8b9c63eabb8b1940d"
+BUNDLE_MANIFEST_SHA256 = "687f63fbd1304cfe9a37004ae6fd3319b519192670e2e4a1345ff98a3cb5af3f"
 PACKAGE = "joplin_terminal_installer"
 MAX_FILE_BYTES = 1024 * 1024
 MAX_BUNDLE_BYTES = 8 * 1024 * 1024

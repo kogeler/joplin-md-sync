@@ -1,6 +1,6 @@
 ---
 title: "Overview: AI agent access to self-hosted Joplin"
-description: "What joplin-md-sync does: Claude and MCP access to self-hosted Joplin notes, a headless Linux service and a reviewable Markdown workflow."
+description: "What joplin-md-sync does: Claude, ChatGPT and MCP access to self-hosted Joplin notes, a headless Linux service and a reviewable Markdown workflow."
 ---
 
 # Overview
@@ -15,14 +15,15 @@ It provides two complementary ways to work with the same notes:
 
 1. **Typed MCP tools.** Give any compatible assistant structured access to
    notes, notebooks, tags, search, and resources over local stdio or Streamable
-   HTTP. Hosted Claude connects through GitHub OAuth that is built into the
-   server, so no separate OAuth proxy or gateway is needed.
+   HTTP. Hosted Claude and ChatGPT connect through GitHub OAuth that is built
+   into the server, so no separate OAuth proxy or gateway is needed.
 2. **A reviewable Markdown workspace.** Pull Joplin notes to ordinary files,
    edit them with an agent or local tools, inspect a three-way diff, dry-run the
    exact push plan, and only then update Joplin.
 
 Every MCP transport shares one operation registry. Streamable HTTP MCP and
-Claude OAuth also share one listener while keeping their credentials separate.
+OAuth for Claude and ChatGPT also share one listener while keeping their
+credentials separate.
 The file workflow uses a distinct consistency model that prioritizes review and
 Git history.
 
@@ -54,7 +55,7 @@ yours:
 | --- | --- |
 | Note application | Joplin Desktop or a dedicated Joplin Terminal profile |
 | Joplin synchronization | Filesystem, Nextcloud, WebDAV, S3, Joplin Server, Joplin Cloud, or another supported Joplin target |
-| Agent access | Claude with built-in GitHub OAuth, local stdio MCP, Streamable HTTP MCP, or Markdown files |
+| Agent access | Claude or ChatGPT with built-in GitHub OAuth, local stdio MCP, Streamable HTTP MCP, or Markdown files |
 | Change review | CLI diff/dry-run, Git review, client-side MCP approval, or a combination |
 | Network boundary | Loopback only, private network, VPN, or a controlled HTTPS publishing layer |
 
@@ -65,9 +66,9 @@ database, profile directory, or sync target directly.
 
 ### A private Joplin assistant
 
-Hosted Claude can search the current Joplin index, read selected notes, create
-and update exact objects, and organize notebooks and tags. It signs in through
-the built-in GitHub OAuth. The same service gives other MCP clients the same
+Hosted Claude or ChatGPT can search the current Joplin index, read selected
+notes, create and update exact objects, and organize notebooks and tags. Both
+sign in through the built-in GitHub OAuth. The same service gives other MCP clients the same
 typed tools, including attachment operations.
 
 ### A headless knowledge service
@@ -75,8 +76,7 @@ typed tools, including attachment operations.
 On Linux, one installer runs a dedicated Joplin Terminal profile, recurrent
 sync, and the combined MCP and OAuth adapter as coordinated systemd
 user services. It asks for the values it needs, including the GitHub OAuth
-settings for Claude, hides secrets, generates keys and tokens, and verifies the
-result. Joplin syncs to the target you select; its Data API remains private on
+settings, hides secrets, generates keys and tokens, and verifies the result. Joplin syncs to the target you select; its Data API remains private on
 loopback, and Joplin Desktop does not need to stay running.
 
 ### Project-aware note maintenance
@@ -110,6 +110,7 @@ proposed creations.
 
 Start by comparing the integration modes in
 [Choose an agent interface](AGENT_INTERFACES.md). Continue with the
-[Claude connector](CLAUDE_CONNECTOR.md), the [MCP API](MCP_API.md), the
+[Claude and ChatGPT connector](CLAUDE_CONNECTOR.md), the [MCP API](MCP_API.md),
+the
 [headless service](JOPLIN_HEADLESS_SERVICE.md#quick-runbook), or the
 [Markdown quick start](GETTING_STARTED.md) for the interface you need.

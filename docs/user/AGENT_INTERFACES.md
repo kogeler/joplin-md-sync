@@ -1,6 +1,6 @@
 ---
-title: "Choose how AI agents reach Joplin: Claude, MCP or Markdown"
-description: "Compare the Claude connector with built-in OAuth, local stdio MCP, HTTP MCP and Markdown sync for giving an AI agent your Joplin notes."
+title: "Choose how AI agents reach Joplin: Claude, ChatGPT, MCP or Markdown"
+description: "Compare the Claude and ChatGPT connector with built-in OAuth, local stdio MCP, HTTP MCP and Markdown sync for giving an AI agent your Joplin notes."
 ---
 
 # Choose an agent interface
@@ -10,13 +10,14 @@ authentication, and limit requirements are in the
 [agent-interface contract](../contracts/AGENT_INTERFACES.md).
 
 `joplin-md-sync` exposes three client-facing surfaces backed by two distinct
-consistency models: the Claude connector, MCP, and the Markdown workspace.
+consistency models: the Claude and ChatGPT connector, MCP, and the Markdown
+workspace.
 
 ## Decision guide
 
 | Need | Use |
 | --- | --- |
-| Connect hosted Claude with one configured GitHub account | [Built-in OAuth MCP](CLAUDE_CONNECTOR.md) |
+| Connect hosted Claude or ChatGPT with one configured GitHub account | [Built-in OAuth MCP](CLAUDE_CONNECTOR.md) |
 | Search or change current Joplin data from an assistant | MCP |
 | Perform targeted note, notebook, tag, or attachment operations | MCP |
 | Run without a local desktop session | Headless Joplin service plus MCP or OAuth |
@@ -27,19 +28,20 @@ consistency models: the Claude connector, MCP, and the Markdown workspace.
 Joplin Desktop also has a built-in MCP server on its Web Clipper port. It
 serves only clients on the same computer while the desktop app runs, and it
 adds semantic search. Choose this project when an assistant runs elsewhere,
-such as hosted Claude, when Joplin runs headless on a server, or when you need
+such as hosted Claude or ChatGPT, when Joplin runs headless on a server, or when
+you need
 attachments or reviewable Markdown changes.
 
-## Claude connector
+## Claude and ChatGPT connector
 
-Hosted Claude connects to `/oauth/mcp` on the same listener and signs in
-through GitHub. OAuth is built into the server: it issues and checks its own
-tokens, limits access to one numeric GitHub account, and needs no separate
-OAuth proxy or identity gateway in front of the MCP endpoint. The headless
-installer configures it from a few answers. It is currently the only supported
-OAuth client.
+Hosted Claude and ChatGPT connect to `/oauth/mcp` on the same listener and
+sign in through GitHub. OAuth is built into the server: it issues and checks
+its own tokens, limits access to one numeric GitHub account, and needs no
+separate OAuth proxy or identity gateway in front of the MCP endpoint. One
+setting enables both assistants, and the headless installer configures it
+from a few answers.
 
-[Connect Claude to Joplin](CLAUDE_CONNECTOR.md)
+[Connect Claude and ChatGPT to Joplin](CLAUDE_CONNECTOR.md)
 
 ## MCP
 
@@ -94,7 +96,7 @@ the agent needs files from another repository, large edits, or Git review.
 
 | Topology | Typical interface |
 | --- | --- |
-| Hosted Claude | Public HTTPS OAuth routes on the same listener; Joplin API stays private |
+| Hosted Claude or ChatGPT | Public HTTPS OAuth routes on the same listener; Joplin API stays private |
 | Dedicated Linux host with Joplin Terminal | Authenticated MCP and/or OAuth |
 | Joplin Desktop with a private network client | Authenticated MCP behind TLS |
 | Joplin Desktop and agent on one machine | Local stdio MCP or Markdown workspace |

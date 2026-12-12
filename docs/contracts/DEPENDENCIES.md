@@ -93,12 +93,19 @@ CI MUST NOT implement an additional definition of lock equivalence.
 **Contract:** Linux CI MUST audit all locked groups and runtime dependencies for known vulnerabilities.
 The audit input MUST be a temporary native uv export of the committed lock,
 not a second committed requirements file or a separately resolved environment.
-Known vulnerabilities MUST remain blocking. Dependency review MUST remain in
-the pull-request workflow.
+A pull request MUST fail only on vulnerabilities absent from its base graph;
+advisories inherited from the base are warnings, so one dependency update is
+never blocked by an advisory in another package. Pushes to `main`, release
+runs and manual runs MUST audit the complete graph strictly: every finding
+fails unless it has an exact reviewed exception for that package, version and
+advisory. A stale exception is a warning. Dependency review MUST remain in the
+pull-request workflow.
 
 **Evidence:**
 
 - [`audit`](../../Makefile) - `make audit`
+- [`test_audit_blocks_pull_requests_only_on_introduced_vulnerabilities`](../../tests/unit/test_ci_policy.py) - `tests/unit/test_ci_policy.py::test_audit_blocks_pull_requests_only_on_introduced_vulnerabilities`
+- [`test_base_relative_audit_rejects_introduced_vulnerability`](../../tests/unit/test_dependency_audit.py) - `tests/unit/test_dependency_audit.py::test_base_relative_audit_rejects_introduced_vulnerability`
 - [`test_ci_preserves_project_specific_quality_and_platform_gates`](../../tests/unit/test_ci_policy.py) - `tests/unit/test_ci_policy.py::test_ci_preserves_project_specific_quality_and_platform_gates`
 
 ### `DEP-007` - GitHub uses its native dependency integration

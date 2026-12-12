@@ -281,6 +281,13 @@ def test_signed_wrong_claims_never_reach_tool_execution(app, changes):
         "https://claude.ai/api/mcp/auth_callback?x=1",
         "https://attacker.invalid/callback",
         "http://localhost/callback",
+        "http://chatgpt.com/connector_platform_oauth_redirect",
+        "https://chatgpt.com/connector_platform_oauth_redirect/",
+        "https://chatgpt.com/connector_platform_oauth_redirect?x=1",
+        "https://chatgpt.com/connector/oauth/fixture-connection",
+        "https://www.chatgpt.com/connector_platform_oauth_redirect",
+        "https://chat.openai.com/connector_platform_oauth_redirect",
+        "https://chatgpt.com.attacker.invalid/connector_platform_oauth_redirect",
     ],
 )
 def test_redirect_allowlist_is_exact(app, uri):
@@ -440,7 +447,7 @@ def test_security_events_are_recorded_without_credentials(app):
     log = app.audit_log()
     for expected in (
         "event=service_started established=0 pending=0",
-        f"event=client_registered client={client} pending=1",
+        f"event=client_registered client={client} callback=claude pending=1",
         f"event=consent_approved client={client}",
         f"event=token_issued client={client} new_client=yes",
         f"event=refresh_succeeded client={client}",

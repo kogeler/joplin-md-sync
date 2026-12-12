@@ -103,6 +103,41 @@ class BoundedOAuthStore(BaseWrapper):
         self._write_lock = asyncio.Lock()
         self._last_cull = 0.0
 
+    def _collection_absent(self, collection: str | None) -> bool:
+        # The file tree creates a collection's directory on first access, even
+        # for a read. A collection that was never written holds no records, so
+        # a read answers from that fact and never writes to the state; access
+        # keeps working on a store that has become read-only.
+        name = collection or self.file_store.default_collection
+        sanitized = self.file_store._sanitize_collection(collection=name)
+        return not (self.root / sanitized).is_dir()
+
+    async def get(self, key: str, *, collection: str | None = None) -> dict[str, Any] | None:
+        if self._collection_absent(collection):
+            return None
+        return await self.key_value.get(key, collection=collection)
+
+    async def get_many(
+        self, keys: Sequence[str], *, collection: str | None = None
+    ) -> list[dict[str, Any] | None]:
+        if self._collection_absent(collection):
+            return [None] * len(keys)
+        return await self.key_value.get_many(keys, collection=collection)
+
+    async def ttl(
+        self, key: str, *, collection: str | None = None
+    ) -> tuple[dict[str, Any] | None, float | None]:
+        if self._collection_absent(collection):
+            return None, None
+        return await self.key_value.ttl(key, collection=collection)
+
+    async def ttl_many(
+        self, keys: Sequence[str], *, collection: str | None = None
+    ) -> list[tuple[dict[str, Any] | None, float | None]]:
+        if self._collection_absent(collection):
+            return [(None, None)] * len(keys)
+        return await self.key_value.ttl_many(keys, collection=collection)
+
     async def put(
         self,
         key: str,

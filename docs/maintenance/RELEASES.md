@@ -24,7 +24,10 @@ already published as a GitHub Release, and requires a higher version otherwise.
 When a pull request changes `CHANGELOG.md`, the PR-body workflow copies the
 newest populated level-two section, normally `## [Unreleased]`, into one
 marker-delimited block of the pull-request description. Text outside that
-block is preserved by CI. Agents must never manually write or edit any part of
+block is preserved by CI. The workflow runs on `pull_request`, because GitHub
+blocks `pull_request_target` in public repositories, and writes only for
+branches of this repository; a pull request from a fork keeps its description
+unchanged. Agents must never manually write or edit any part of
 the PR body; update the changelog and let CI generate the description.
 
 Pull request candidates are not releases. For every push of a same-repository
@@ -47,7 +50,7 @@ removes its candidates. A candidate is never latest and does not affect PyPI. In
 5. Run `make lock-check`. If dependency requirements changed, run `make lock`
    and include `uv.lock`. Use `make refresh-dependencies` only when dependency
    upgrades are intended for this release.
-6. Run `make ci`, `make package`, and `make smoke` on Linux.
+6. Run `make ci`, `make audit`, `make package`, and `make smoke` on Linux.
 
 `make verify-release` checks version ownership and changelog structure.
 `make release-notes` extracts the current changelog entry into the artifact

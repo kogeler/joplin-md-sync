@@ -1,6 +1,11 @@
 # Copyright (c) 2026 kogeler
 # SPDX-License-Identifier: MIT
 
+# One open update per ecosystem and one grouped security update keep updates
+# from conflicting: no two Dependabot branches rewrite uv.lock at the same
+# time, and every security fix for the graph arrives together instead of one
+# advisory per pull request. CI fails a pull request only on vulnerabilities
+# it introduces, so an advisory elsewhere in the graph never blocks an update.
 version: 2
 updates:
   # uv owns both the manifest and the universal lock, including transitive updates.
@@ -21,6 +26,8 @@ updates:
       timezone: Europe/Helsinki
     open-pull-requests-limit: 1
     rebase-strategy: auto
+    # A release younger than a week is not proposed: compromised releases are
+    # usually found and pulled within days. Security updates are not delayed.
     cooldown:
       default-days: 7
     groups:
@@ -45,6 +52,7 @@ updates:
     cooldown:
       default-days: 7
 
+  # Every action is pinned to a full commit SHA.
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -54,6 +62,8 @@ updates:
       timezone: Europe/Helsinki
     open-pull-requests-limit: 1
     rebase-strategy: auto
+    cooldown:
+      default-days: 7
     groups:
       github-actions:
         patterns:

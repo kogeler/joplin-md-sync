@@ -17,12 +17,13 @@ from urllib.parse import parse_qs, urlsplit
 import httpx2
 import pytest
 
+from joplin_md_sync.github_oauth import CALLBACK_REJECTED, CHATGPT_CALLBACK, CLAUDE_CALLBACK
 from joplin_md_sync.mcp_server import MCP_PROTOCOL_VERSION
 from tests.fake_joplin_server import FakeJoplinServer
 from tests.helpers import TOKEN, run_cli
 from tests.oauth.e2e.peers import HttpsProxy, MockGitHubPeer
 from tests.oauth.helpers import OAuthArguments, child_environment, protected_file
-from tests.oauth.integration.test_provider_flow import authorize, exchange
+from tests.oauth.integration.test_provider_flow import CHATGPT_METADATA, authorize, exchange
 
 REPO = Path(__file__).resolve().parents[3]
 # Audit lines carry only a fixed event name and whitelisted validated fields.
@@ -192,15 +193,17 @@ class RunningApplication:
         log = (self.directory / "server.log").read_text(encoding="utf-8")
         return "\n".join(line for line in log.splitlines() if "oauth_audit event=" in line)
 
-    def login(self):
+    def login(self, *, callback=CLAUDE_CALLBACK, metadata=None):
         challenge = self.client.post("/oauth/mcp", json={})
         assert challenge.status_code == 401
-        metadata = self.proxy.origin + "/.well-known/oauth-protected-resource/oauth/mcp"
-        assert f'resource_metadata="{metadata}"' in challenge.headers["www-authenticate"]
+        resource_metadata = self.proxy.origin + "/.well-known/oauth-protected-resource/oauth/mcp"
+        assert f'resource_metadata="{resource_metadata}"' in challenge.headers["www-authenticate"]
         discovery = self.client.get("/.well-known/oauth-protected-resource/oauth/mcp")
         assert discovery.status_code == 200
         assert discovery.json()["resource"] == self.proxy.origin + "/oauth/mcp"
-        client_id, verifier, callback = authorize(self.client, self.github)
+        client_id, verifier, callback = authorize(
+            self.client, self.github, callback=callback, metadata=metadata
+        )
         assert callback.status_code == 302, callback.text
         tokens = exchange(self.client, client_id, verifier, callback.headers["location"])
         assert tokens.status_code == 200, tokens.text
@@ -341,6 +344,59 @@ def test_owner_crud_refresh_restart_and_revoke(app):
     assert app.client.get("/healthz").status_code == 404
     # Losing GitHub auth does not affect the independent legacy credentials.
     assert app.rpc(app.mcp_token, "ping", path="/mcp") == {}
+
+
+@pytest.mark.oauth_e2e("chatgpt")
+def test_claude_and_chatgpt_share_one_service_without_configuration(app):
+    # The same OAuth arguments as for Claude alone: ChatGPT needs no option.
+    app.start()
+    claude, claude_tokens = app.login()
+    chatgpt, chatgpt_tokens = app.login(callback=CHATGPT_CALLBACK, metadata=CHATGPT_METADATA)
+    parent = app.backend.store.add_folder("Shared E2E")
+    created = app.tool(
+        chatgpt_tokens["access_token"],
+        "joplin_create_note",
+        {"parent_id": parent, "title": "From ChatGPT", "body": "created fixture body"},
+    )
+    note_id = created["note"]["id"]
+    read = app.tool(claude_tokens["access_token"], "joplin_get_note", {"note_id": note_id})
+    assert read["note"]["body"] == "created fixture body"
+    # Neither client can have a code sent to the other assistant's callback.
+    for client_id, callback in ((claude, CHATGPT_CALLBACK), (chatgpt, CLAUDE_CALLBACK)):
+        response = app.client.get(
+            "/authorize",
+            params={
+                "client_id": client_id,
+                "redirect_uri": callback,
+                "response_type": "code",
+                "state": "fixture-client-state",
+                "code_challenge": "x" * 43,
+                "code_challenge_method": "S256",
+            },
+        )
+        assert response.status_code == 400
+        assert "location" not in response.headers
+        assert response.json()["error_description"] == CALLBACK_REJECTED
+    app.stop()
+    app.start()
+    for client_id, tokens in ((claude, claude_tokens), (chatgpt, chatgpt_tokens)):
+        assert app.rpc(tokens["access_token"], "tools/list")["tools"]
+        refreshed = app.client.post(
+            "/token",
+            data={
+                "grant_type": "refresh_token",
+                "client_id": client_id,
+                "refresh_token": tokens["refresh_token"],
+            },
+        )
+        assert refreshed.status_code == 200, refreshed.text
+        app.log_canaries.update(
+            (refreshed.json()["access_token"], refreshed.json()["refresh_token"])
+        )
+    log = app.audit_log()
+    assert f"event=client_registered client={claude[:8]} callback=claude" in log
+    assert f"event=client_registered client={chatgpt[:8]} callback=chatgpt" in log
+    assert "event=service_started established=2 pending=0" in log
 
 
 @pytest.mark.oauth_e2e("foreign")

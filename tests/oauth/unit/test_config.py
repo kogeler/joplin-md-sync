@@ -102,6 +102,26 @@ def test_encrypted_state_restart_exclusive_lock_and_reset(oauth):
         state.reset()
 
 
+def test_reads_of_a_never_written_collection_do_not_write_state(oauth):
+    config = oauth.config()
+
+    async def read(store):
+        assert await store.get("grant", collection="ended") is None
+        assert await store.get_many(["a", "b"], collection="ended") == [None, None]
+        assert await store.ttl("grant", collection="ended") == (None, None)
+        assert await store.ttl_many(["a"], collection="ended") == [(None, None)]
+        await store.put("grant", {"ended": True}, collection="ended", ttl=600)
+        assert await store.get("grant", collection="ended") == {"ended": True}
+
+    with OAuthState(config) as state:
+        store_root = config.state_dir / "store"
+        before = sorted(path.name for path in store_root.iterdir())
+        asyncio.run(state.store.get("grant", collection="ended"))
+        assert sorted(path.name for path in store_root.iterdir()) == before
+        asyncio.run(read(state.store))
+        state.reset()
+
+
 def test_corruption_and_wrong_key_preserve_state(oauth):
     config = oauth.config()
     with OAuthState(config) as state:
@@ -288,3 +308,31 @@ def test_signing_key_reuse_is_rejected_in_any_accepted_encoding(oauth, role, reu
     assert "differ" in json.loads(result.stdout)["error"]
     assert reused not in result.stdout + result.stderr
     assert not (oauth.directory / "state").exists()
+
+
+def test_oauth_settings_never_select_a_hosted_assistant(oauth) -> None:
+    """`--github-oauth` admits every hosted callback; no setting narrows it."""
+    from dataclasses import fields
+
+    from key_value.aio.stores.memory import MemoryStore
+
+    from joplin_md_sync.github_oauth import HOSTED_CALLBACKS, OwnerGitHubOAuth
+    from joplin_md_sync.oauth_config import OAUTH_CLI_FIELDS, OAuthConfig
+
+    names = {field.name for field in fields(OAuthConfig)}
+    names |= {name for pair in OAUTH_CLI_FIELDS for name in pair}
+    assert not [
+        name
+        for name in names
+        if any(word in name for word in ("callback", "redirect", "claude", "chatgpt"))
+    ]
+    config = oauth.config()
+    provider = OwnerGitHubOAuth(
+        client_id=config.client_id,
+        client_secret=config.client_secret,
+        user_id=config.allowed_github_user_id,
+        base_url=config.public_base_url,
+        signing_key=config.signing_key,
+        storage=MemoryStore(),
+    )
+    assert provider._allowed_client_redirect_uris == sorted(HOSTED_CALLBACKS)
