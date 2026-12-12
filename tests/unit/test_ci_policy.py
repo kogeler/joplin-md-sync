@@ -95,6 +95,7 @@ def test_ci_preserves_project_specific_quality_and_platform_gates() -> None:
         "live-joplin:",
         "compatibility:",
         "distribution:",
+        "audit:",
         "dependency-review:",
         "codeql:",
         "version:",
@@ -249,29 +250,48 @@ def test_pages_validates_prs_and_confines_publish_permissions() -> None:
     assert '"uv.lock"' in trigger
 
 
-def test_pr_body_is_the_only_pull_request_target_write_boundary() -> None:
+def test_pr_body_writes_only_for_same_repository_pull_requests() -> None:
     workflow = _workflow("pr-body.yml")
     all_workflows = "\n".join(path.read_text(encoding="utf-8") for path in WORKFLOWS.glob("*.yml"))
-    assert all_workflows.count("pull_request_target:") == 1
+    # GitHub's policy for public repositories blocks pull_request_target.
+    assert "pull_request_target:" not in all_workflows
     assert all_workflows.count("pull-requests: write") == 1
-    assert "github.rest.repos.getContent" in workflow
     assert "github.rest.pulls.update" in workflow
-    assert "ref: ${{ github.event.pull_request.head.sha }}" not in workflow
     assert "secrets." not in workflow
     trigger, _, jobs = workflow.partition("\njobs:\n")
+    assert "  pull_request:\n" in trigger
     assert "paths:\n      - CHANGELOG.md" in trigger
     assert "types:\n      - opened\n      - reopened\n      - synchronize" in trigger
     assert "permissions:\n  contents: read\n" in trigger
     assert "pull-requests: write" not in trigger
+    # A fork never receives the write token, so its body stays unchanged.
+    assert "    if: github.event.pull_request.head.repo.full_name == github.repository\n" in jobs
     assert "    permissions:\n      contents: read\n      pull-requests: write\n" in jobs
-    assert 'Buffer.from(file.content.replace(/\\n/g, ""), "base64")' in jobs
-    assert "changelog.byteLength > 1_000_000" in jobs
-    assert "refusing overwrite" in jobs
-    checkout = jobs.split("- name: Check out trusted default branch", 1)[1].split(
+    assert "refusing concurrent overwrite" in jobs
+    checkout = jobs.split("- name: Check out pull request head", 1)[1].split(
         "\n      - name:", 1
     )[0]
     assert "persist-credentials: false" in checkout
-    assert "ref:" not in checkout
+    assert "ref: ${{ github.event.pull_request.head.sha }}" in checkout
+
+
+def test_audit_blocks_pull_requests_only_on_introduced_vulnerabilities() -> None:
+    jobs = _jobs(_workflow("ci.yml"))
+    audit = jobs["audit"]
+    assert "    name: Vulnerability audit\n" in audit
+    # Only a pull request compares with its base; main, releases and manual
+    # runs audit the complete graph strictly.
+    assert (
+        "AUDIT_BASE_REF: ${{ github.event_name == 'pull_request' && "
+        "github.event.pull_request.base.sha || '' }}"
+    ) in audit
+    assert "fetch-depth: 0" in audit
+    assert 'make audit PY=python AUDIT_BASE_REF="$AUDIT_BASE_REF"' in audit
+    assert "make audit" not in jobs["dependency-review"]
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    ci_target = makefile.split("\nci: ", 1)[1].split("\n\n", 1)[0]
+    assert " audit " not in ci_target
+    assert ".github/scripts/dependency_audit.py --uv" in makefile
 
 
 def _jobs(workflow: str) -> dict[str, str]:

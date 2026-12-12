@@ -39,7 +39,22 @@ working.
 - The site, README, package and MCP Registry entry are titled "Joplin MCP for
   Claude & ChatGPT". One connector guide at the existing address covers both
   assistants, and other pages link to it instead of repeating its steps.
-- FastMCP 4.2 is the minimum supported version.
+- FastMCP 4.2 is the minimum supported version. The runtime accepts
+  `py-key-value-aio` 0.5 and `uvicorn` 0.56, and every locked runtime,
+  development, documentation and build dependency, the pinned uv and the
+  CodeQL action are updated to their current releases. Existing OAuth state
+  keeps its format and needs no migration.
+- A pull request's vulnerability audit fails only on advisories the change
+  introduces; advisories already in its base are reported as warnings. A
+  Dependabot update is therefore no longer blocked by an advisory in an
+  unrelated package. Pushes to `main` and releases still audit the complete
+  graph strictly, and an exact reviewed exception list replaces the
+  all-or-nothing result. Dependabot also waits a week before proposing a new
+  GitHub Actions release.
+- The workflow that copies `CHANGELOG.md` into pull-request descriptions runs
+  on `pull_request` instead of `pull_request_target`, which GitHub blocks in
+  public repositories. It writes only for branches of this repository; a pull
+  request from a fork keeps its description unchanged.
 
 ## [2.0.0] - 2026-11-28
 

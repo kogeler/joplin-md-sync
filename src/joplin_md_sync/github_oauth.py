@@ -83,10 +83,19 @@ def github_http_client() -> httpx2.AsyncClient:
 class GitHubUnavailable(Exception):
     """Transient upstream failure, with no provider response or credential data."""
 
-    def __init__(self, message: str, *, stage: str) -> None:
+    def __init__(self, message: str, *, stage: str, report: bool = True) -> None:
         record_fault(503, "temporarily_unavailable", message)
-        audit("github_unavailable", stage=stage)
+        if report:
+            audit("github_unavailable", stage=stage)
         super().__init__(message)
+
+
+class RequestVerification:
+    """Identity checks of one request: verified tokens and any GitHub outage."""
+
+    def __init__(self) -> None:
+        self.verified: dict[str, AccessToken] = {}
+        self.unavailable = False
 
 
 class VerificationScope:
@@ -97,12 +106,14 @@ class VerificationScope:
     original protocol error. A direct context manager preserves that error.
     """
 
-    def __init__(self, cache: ContextVar[dict[str, AccessToken] | None]) -> None:
+    def __init__(self, cache: ContextVar[RequestVerification | None]) -> None:
         self.cache = cache
-        self.token: Token[dict[str, AccessToken] | None] | None = None
+        self.token: Token[RequestVerification | None] | None = None
 
-    def __enter__(self) -> None:
-        self.token = self.cache.set({})
+    def __enter__(self) -> RequestVerification:
+        state = RequestVerification()
+        self.token = self.cache.set(state)
+        return state
 
     def __exit__(
         self,
@@ -123,7 +134,7 @@ class GitHubIdentityVerifier(TokenVerifier):
             raise ValueError("allowed_github_user_id must be a positive ASCII decimal ID")
         self.user_id = user_id
         self.client_factory = client_factory
-        self._verification: ContextVar[dict[str, AccessToken] | None] = ContextVar(
+        self._verification: ContextVar[RequestVerification | None] = ContextVar(
             "github_request_verification", default=None
         )
 
@@ -131,9 +142,20 @@ class GitHubIdentityVerifier(TokenVerifier):
         return VerificationScope(self._verification)
 
     async def verify_token(self, token: str) -> AccessToken | None:
-        verified = self._verification.get()
-        if verified is not None and token in verified:
-            return verified[token]
+        state = self._verification.get()
+        if state is not None and token in state.verified:
+            return state.verified[token]
+        try:
+            result = await self._verify_with_github(token)
+        except GitHubUnavailable:
+            if state is not None:
+                state.unavailable = True
+            raise
+        if state is not None and result is not None:
+            state.verified[token] = result
+        return result
+
+    async def _verify_with_github(self, token: str) -> AccessToken | None:
         try:
             async with self.client_factory() as client:
                 response = await client.get(
@@ -179,16 +201,13 @@ class GitHubIdentityVerifier(TokenVerifier):
         scopes = {item.strip() for item in response.headers.get("x-oauth-scopes", "").split(",")}
         if not scopes.intersection({"read:user", "user"}):
             return None
-        result = AccessToken(
+        return AccessToken(
             token=token,
             client_id=str(identity),
             subject=str(identity),
             scopes=["read:user"],
             claims={"sub": str(identity)},
         )
-        if verified is not None:
-            verified[token] = result
-        return result
 
 
 class GitHubTokenClient(AsyncOAuth2Client):
@@ -581,8 +600,17 @@ class OwnerGitHubOAuth(OAuthProxy):
     async def load_access_token(self, token: str) -> AccessToken | None:
         # Covers transparent upstream refresh as well as ordinary token reads.
         async with asyncio.timeout(9), self._exchange_lock:
-            with self.identity.request_scope():
+            with self.identity.request_scope() as verification:
                 loaded = await super().load_access_token(token)
+                # OAuthProxy retries some checks and may swallow an outage. A
+                # request that met one answers 503, so it must never run a
+                # tool whose result the client would not receive.
+                if verification.unavailable:
+                    raise GitHubUnavailable(
+                        "GitHub identity verification is temporarily unavailable",
+                        stage="identity",
+                        report=False,
+                    )
                 if loaded is not None and not isinstance(loaded, AccessToken):
                     raise GitHubUnavailable("Incompatible OAuth token result", stage="identity")
                 return loaded

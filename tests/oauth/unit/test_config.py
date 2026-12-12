@@ -102,6 +102,26 @@ def test_encrypted_state_restart_exclusive_lock_and_reset(oauth):
         state.reset()
 
 
+def test_reads_of_a_never_written_collection_do_not_write_state(oauth):
+    config = oauth.config()
+
+    async def read(store):
+        assert await store.get("grant", collection="ended") is None
+        assert await store.get_many(["a", "b"], collection="ended") == [None, None]
+        assert await store.ttl("grant", collection="ended") == (None, None)
+        assert await store.ttl_many(["a"], collection="ended") == [(None, None)]
+        await store.put("grant", {"ended": True}, collection="ended", ttl=600)
+        assert await store.get("grant", collection="ended") == {"ended": True}
+
+    with OAuthState(config) as state:
+        store_root = config.state_dir / "store"
+        before = sorted(path.name for path in store_root.iterdir())
+        asyncio.run(state.store.get("grant", collection="ended"))
+        assert sorted(path.name for path in store_root.iterdir()) == before
+        asyncio.run(read(state.store))
+        state.reset()
+
+
 def test_corruption_and_wrong_key_preserve_state(oauth):
     config = oauth.config()
     with OAuthState(config) as state:

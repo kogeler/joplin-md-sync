@@ -205,6 +205,33 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  # A pull request fails only on vulnerabilities it introduces. Advisories
+  # already present in the base graph are reported as warnings, so one
+  # Dependabot update is never blocked by an advisory in another package; the
+  # grouped security update fixes those. Pushes to main, release runs and
+  # manual runs audit the complete graph strictly, so main still fails until
+  # every advisory is fixed or has an exact reviewed exception.
+  audit:
+    name: Vulnerability audit
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      AUDIT_BASE_REF: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || '' }}
+    steps:
+      - name: Check out repository with its base history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.14"
+
+      - name: Audit every locked dependency group
+        run: make audit PY=python AUDIT_BASE_REF="$AUDIT_BASE_REF"
+
   dependency-review:
     name: Dependency review
     if: github.event_name == 'pull_request'
@@ -216,22 +243,13 @@ jobs:
         with:
           persist-credentials: false
 
+      # A fork gets no dependency-graph access; the audit job covers it.
       - name: Review dependency changes
         if: github.event.pull_request.head.repo.full_name == github.repository
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: moderate
           fail-on-scopes: runtime, development, unknown
-
-      - name: Set up Python for fork fallback
-        if: github.event.pull_request.head.repo.full_name != github.repository
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: "3.14"
-
-      - name: Audit locked dependencies for fork fallback
-        if: github.event.pull_request.head.repo.full_name != github.repository
-        run: make audit PY=python
 
   codeql:
     name: CodeQL (${{ matrix.language }})
@@ -254,13 +272,13 @@ jobs:
           persist-credentials: false
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           languages: ${{ matrix.language }}
           queries: security-extended
 
       - name: Analyze
-        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
         with:
           category: .github/workflows/codeql.yml:analyze/language:${{ matrix.language }}
           output: .artifacts/codeql
@@ -419,6 +437,7 @@ jobs:
       - live-joplin
       - compatibility
       - distribution
+      - audit
       - dependency-review
       - codeql
       - version

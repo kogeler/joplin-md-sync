@@ -29,10 +29,10 @@ dependencies = [
     "h11>=0.16,<0.17",
     "httpx2>=2.16,<3",
     "mcp>=2.3,<2.4",
-    "py-key-value-aio[filetree,wrappers-encryption]>=0.4.6,<0.5",
+    "py-key-value-aio[filetree,wrappers-encryption]>=0.4.6,<0.6",
     "pydantic>=2.12,<3",
     "starlette>=1.10,<2",
-    "uvicorn>=0.54,<0.55",
+    "uvicorn>=0.54,<0.57",
 ]
 
 [project.urls]

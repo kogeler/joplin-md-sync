@@ -42,7 +42,7 @@ left untouched; delete an obsolete one manually.
 2. Add or adjust focused tests with the implementation.
 3. Run the smallest relevant test target while iterating.
 4. Run `make check` for the portable source gate.
-5. Run `make ci` before a pull request when the Linux container/runtime
+5. Run `make ci audit` before a pull request when the Linux container/runtime
    prerequisites are available.
 
 Make installs the hash-pinned uv from `tools/uv/requirements.txt` into
@@ -68,9 +68,10 @@ make package
 make smoke
 ```
 
-`make ci` adds coverage, native lock validation, strict docs, workflow lint, and
-an audit of all locked dependency groups. Podman or Docker is needed for the
-immutable workflow linter. Reusable CI follows the quality job with a
+`make ci` adds coverage, native lock validation, strict docs, and workflow
+lint. `make audit` audits all locked dependency groups strictly; CI runs it as
+a separate job, which on a pull request fails only on vulnerabilities the change
+introduces. Podman or Docker is needed for the immutable workflow linter. Reusable CI follows the quality job with a
 separate Linux AMD64 `make test-live` gate. The live target downloads the
 checksum-pinned official Joplin Desktop 3.6.15 Debian binary, extracts it
 without installing system packages, and runs it with Xvfb, `HOME`, XDG paths,
