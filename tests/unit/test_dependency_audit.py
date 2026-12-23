@@ -100,9 +100,7 @@ def test_live_audit_includes_the_complete_locked_graph() -> None:
     assert '"--all-groups",\n            "--no-emit-project",' in content
     assert '"pylock.toml",' in content
     assert '"--frozen" if frozen else "--locked",' in content
-    assert (
-        '"--locked",\n            str(directory),\n            "--strict",' in content
-    )
+    assert '"--locked",\n            str(directory),\n            "--strict",' in content
     assert 'BASE_FILES = ("pyproject.toml", "uv.lock")' in content
 
 
@@ -129,8 +127,7 @@ def test_warns_about_stale_exception_without_blocking(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert (
-        "warning: stale vulnerability exception: example-package==1.0.0: PYSEC-2"
-        in result.stderr
+        "warning: stale vulnerability exception: example-package==1.0.0: PYSEC-2" in result.stderr
     )
     assert result.stdout == "Dependency audit accepted 1 exact reviewed findings\n"
 
@@ -168,8 +165,7 @@ def test_base_relative_audit_reports_inherited_findings_as_warnings(
         "example-package==1.1.0: PYSEC-1" in result.stderr
     )
     assert result.stdout == (
-        "Dependency audit accepted 0 exact reviewed findings "
-        "and 1 inherited from the base\n"
+        "Dependency audit accepted 0 exact reviewed findings and 1 inherited from the base\n"
     )
 
 

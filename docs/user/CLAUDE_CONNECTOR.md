@@ -29,8 +29,10 @@ both assistants at once; nothing is configured per assistant.
   protected `/mcp` Bearer token, even on loopback. Joplin's Data API stays
   local.
 - **Full tool access.** The account can use every registered MCP tool; there
-  are no read-only scopes. Note deletion moves notes to trash; tag and
-  resource deletion is permanent. The assistant may restrict tools further, as
+  are no read-only scopes. Note deletion moves notes to trash; tag,
+  resource, and note history deletion is permanent. Saved versions are
+  readable too, including those of deleted notes, until their history is
+  deleted. The assistant may restrict tools further, as
   ChatGPT does by plan.
 - **GitHub dependency.** Every request rechecks the GitHub identity, so a
   GitHub outage or revoked grant blocks OAuth access.

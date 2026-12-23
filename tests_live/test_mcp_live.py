@@ -48,6 +48,11 @@ EXPECTED_MCP_TOOLS = {
     "joplin_list_notebook_notes",
     "joplin_list_notes",
     "joplin_get_note",
+    "joplin_get_notes",
+    "joplin_list_note_changes",
+    "joplin_list_note_revisions",
+    "joplin_get_note_revision",
+    "joplin_delete_note_history",
     "joplin_create_note",
     "joplin_update_note",
     "joplin_delete_note",
@@ -64,6 +69,7 @@ EXPECTED_MCP_TOOLS = {
     "joplin_list_resources",
     "joplin_get_resource",
     "joplin_read_resource",
+    "joplin_read_image",
     "joplin_create_resource",
     "joplin_update_resource",
     "joplin_delete_resource",
@@ -914,6 +920,151 @@ class LiveMcpTest(unittest.TestCase):
         self.assertFalse(self._delete_owned_notebook(disposable_id)["already_trashed"])
         restored = self._restore_owned_notebook(disposable_id)
         self.assertFalse(restored["already_active"])
+
+    def test_03_paging_sections_partial_edits_and_images(self) -> None:
+        parent_id = str(self._create_owned_notebook("reading")["id"])
+        word = f"jmsr{secrets.token_hex(4)}"
+        body = f"intro\n\n# First\nalpha\n\n## Nested\n{word} here\n\n# Last\nomega"
+        note_ids = [
+            str(
+                self._create_owned_note(
+                    title=f"jms-live-reading-{index}-{self.run_id}",
+                    body=body if index == 0 else f"short {index}",
+                    parent_id=parent_id,
+                    tags=[f"jms-live-reading-{index}-{self.run_id}"],
+                )["id"]
+            )
+            for index in range(3)
+        ]
+        note_id = note_ids[0]
+
+        listing = {"notebook_id": parent_id, "limit": 2, "order_by": "title", "order_dir": "desc"}
+        first = self._tool("joplin_list_notebook_notes", listing)
+        second = self._tool("joplin_list_notebook_notes", {**listing, "page": 2})
+        self.assertEqual((first["has_more"], second["has_more"]), (True, False))
+        self.assertEqual(
+            [str(note["id"]) for note in first["notes"] + second["notes"]], note_ids[::-1]
+        )
+        notebooks = self._tool(
+            "joplin_list_notebooks",
+            {"title": f"JMS-*{self.run_id}*", "include_note_counts": True},
+        )["notebooks"]
+        self.assertEqual(
+            {str(item["id"]): item["note_count"] for item in notebooks}.get(parent_id), 3
+        )
+        # Joplin folds only ASCII case, so these are two separate tags.
+        for title in (f"Проект-{self.run_id}", f"проект-{self.run_id}"):
+            self.owned_tag_ids.add(str(self.api.create_tag(title)["id"]))
+        cyrillic = self._create_owned_note(
+            title=f"jms-live-tags-{self.run_id}",
+            parent_id=parent_id,
+            tags=[f"Проект-{self.run_id}", f"проект-{self.run_id}"],
+        )
+        self.assertEqual(len(cyrillic["metadata"]["tags"]), 2)
+        found = self._tool("joplin_list_tags", {"title": f"ПРОЕКТ-{self.run_id}"})
+        self.assertEqual(found["count"], 2)
+        self._delete_owned_note(str(cyrillic["id"]))
+
+        tag_filter = {"title": f"jms-live-reading-*-{self.run_id}", "limit": 2}
+        tags = self._tool("joplin_list_tags", tag_filter)
+        more_tags = self._tool("joplin_list_tags", {**tag_filter, "page": 2})
+        self.assertEqual((tags["count"], more_tags["count"]), (2, 1))
+
+        hits: list[dict[str, Any]] = []
+        for _ in range(60):
+            hits = self._tool("joplin_search_notes", {"query": word})["notes"]
+            if hits:
+                break
+            time.sleep(0.5)
+        self.assertEqual([str(hit["id"]) for hit in hits], [note_id])
+        self.assertIn(word, hits[0]["snippet"])
+        self.assertEqual((hits[0]["section"], hits[0]["section_heading"]), ("1.1", "Nested"))
+        section = self._tool("joplin_get_note", {"note_id": note_id, "section": "1.1"})["note"]
+        self.assertEqual(section["body"], f"## Nested\n{word} here\n\n")
+        outline = self._tool("joplin_get_note", {"note_id": note_id, "outline": True})["note"]
+        self.assertEqual([item["path"] for item in outline["outline"]], ["0", "1", "1.1", "2"])
+
+        missing = uuid.uuid4().hex
+        batch = self._tool("joplin_get_notes", {"note_ids": [*note_ids, missing]})
+        self.assertEqual([str(note["id"]) for note in batch["notes"]], note_ids)
+        self.assertEqual(batch["not_found"], [missing])
+
+        edited = self._update_owned_note(
+            note_id,
+            append="tail",
+            replace_text={"find": "alpha", "replace": "beta"},
+            add_tags=[f"JMS-Live-Added-{self.run_id}"],
+            remove_tags=[f"jms-live-reading-0-{self.run_id}"],
+        )
+        self.assertEqual(edited["body"], body.replace("alpha", "beta") + "\ntail")
+        self.assertEqual(edited["metadata"]["tags"], [f"JMS-Live-Added-{self.run_id}"])
+        same = self._update_owned_note(note_id, add_tags=[f"jms-live-added-{self.run_id}"])
+        self.assertEqual(same["metadata"]["tags"], [f"JMS-Live-Added-{self.run_id}"])
+        self.assertEqual((same["metadata"]["is_shared"], same["metadata"]["share_id"]), (0, ""))
+
+        saved = [("", "one 😀"), ("one 😀", "two")]
+        revision_id = ""
+        for index, (old, new) in enumerate(saved):
+            diffs = [[-1, old], [1, new]] if old else [[1, new]]
+            revision = self.api._request(
+                "POST",
+                "/revisions",
+                payload={
+                    "parent_id": revision_id,
+                    "item_type": 1,
+                    "item_id": note_id,
+                    "item_updated_time": 1_700_000_000_000 + index,
+                    "title_diff": "[]",
+                    "body_diff": json.dumps([{"diffs": diffs, "start1": 0, "start2": 0}]),
+                    "metadata_diff": json.dumps({"new": {}, "deleted": []}),
+                },
+            )
+            revision_id = str(revision["id"])
+        history = self._tool("joplin_list_note_revisions", {"note_id": note_id})["revisions"]
+        self.assertIn(revision_id, [item["id"] for item in history])
+        version = self._tool("joplin_get_note_revision", {"revision_id": revision_id})
+        self.assertEqual(version["revision"]["body"], "two")
+        erased = self._tool("joplin_delete_note_history", {"note_id": note_id})
+        self.assertGreaterEqual(erased["deleted_revisions"], 2)
+        history = self._tool("joplin_list_note_revisions", {"note_id": note_id})
+        self.assertEqual(history["count"], 0)
+        kept = self._tool("joplin_get_note", {"note_id": note_id})["note"]
+        self.assertEqual((kept["body"], kept["metadata"]["deleted_time"]), (edited["body"], 0))
+
+        png = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
+        )
+        image_id = str(
+            self._create_owned_resource(
+                filename=f"jms-live-view-{self.run_id}.png", mime="image/png", data=png
+            )["id"]
+        )
+        shown = self._rpc(
+            "tools/call", {"name": "joplin_read_image", "arguments": {"resource_id": image_id}}
+        )
+        self.assertFalse(shown["isError"], shown)
+        self.assertEqual(shown["content"][1]["mimeType"], "image/png")
+        self.assertEqual(base64.b64decode(shown["content"][1]["data"]), png)
+        recognized = self._tool(
+            "joplin_get_resource", {"resource_id": image_id, "include_ocr_text": True}
+        )
+        self.assertEqual(recognized["ocr"]["text"], "")
+        self._delete_owned_resource(image_id)
+
+        self._delete_owned_note(note_ids[1])
+        # Remove only this test's own note permanently, which MCP does not expose.
+        self.api.delete_note(note_ids[2], permanent=True)
+        seen: dict[str, str] = {}
+        for _ in range(20):
+            cursor, more = "0", True
+            while more:
+                feed = self._tool("joplin_list_note_changes", {"cursor": cursor})
+                seen.update({item["note_id"]: item["change"] for item in feed["changes"]})
+                cursor, more = feed["cursor"], feed["has_more"]
+            if note_ids[2] in seen:
+                break
+            time.sleep(0.25)
+        self.assertEqual((seen[note_ids[1]], seen[note_ids[2]]), ("trashed", "deleted"))
 
     def test_04_tool_errors_do_not_mutate_existing_entities(self) -> None:
         missing_id = uuid.uuid4().hex

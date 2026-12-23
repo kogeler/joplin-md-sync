@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from joplin_md_sync.api import JoplinClient
 from tests.oauth.e2e.test_oauth_flow import app as app
 
 pytestmark = pytest.mark.oauth_e2e("tools")
@@ -51,6 +52,31 @@ def exercise_all_tools(application, token):
         ]
         == "updated OAuth sentinel"
     )
+    assert [item["id"] for item in call("joplin_get_notes", {"note_ids": [note]})["notes"]] == [
+        note
+    ]
+    # Joplin saves history periodically, so store a version through its own API.
+    data_api = JoplinClient(
+        application.backend.base_url, application.joplin_token_file.read_text().strip()
+    )
+    stored = data_api._request(
+        "POST",
+        "/revisions",
+        payload={
+            "item_type": 1,
+            "item_id": note,
+            "item_updated_time": 1_700_000_000_000,
+            "title_diff": "[]",
+            "body_diff": '[{"diffs":[[1,"old"]],"start1":0,"start2":0,"length1":0,"length2":3}]',
+            "metadata_diff": '{"new":{},"deleted":[]}',
+        },
+    )["id"]
+    assert call("joplin_list_note_changes")["cursor"]
+    history = call("joplin_list_note_revisions", {"note_id": note})["revisions"]
+    assert stored in [item["id"] for item in history]
+    version = call("joplin_get_note_revision", {"revision_id": stored})["revision"]
+    assert (version["note_id"], version["body"]) == (note, "old")
+    assert call("joplin_delete_note_history", {"note_id": note})["deleted_revisions"] >= 1
     assert any(item["id"] == note for item in call("joplin_list_notes")["notes"])
     assert any(
         item["id"] == note
@@ -91,7 +117,7 @@ def exercise_all_tools(application, token):
         base64.b64decode(call("joplin_read_resource", {"resource_id": resource})["content_base64"])
         == payload
     )
-    replacement = b"OAuth replacement\x00\xfe"
+    replacement = b"\x89PNG\r\n\x1a\nOAuth replacement\x00\xfe"
     call(
         "joplin_update_resource",
         {"resource_id": resource, "content_base64": base64.b64encode(replacement).decode()},
@@ -100,6 +126,11 @@ def exercise_all_tools(application, token):
         base64.b64decode(call("joplin_read_resource", {"resource_id": resource})["content_base64"])
         == replacement
     )
+    assert call("joplin_read_image", {"resource_id": resource})["resource"]["id"] == resource
+    shown = application.rpc(
+        token, "tools/call", {"name": "joplin_read_image", "arguments": {"resource_id": resource}}
+    )
+    assert [block["type"] for block in shown["content"]] == ["text", "image"]
     call("joplin_update_note", {"note_id": note, "body": f"![attachment](:/{resource})"})
     assert any(
         item["id"] == resource

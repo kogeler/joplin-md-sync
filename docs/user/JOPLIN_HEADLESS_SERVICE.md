@@ -391,12 +391,12 @@ preflight before replacing a healthy service.
 For a build without a candidate prerelease, such as a fork pull request or a
 local `make standalone`, serve the executable from a local release layout. For
 Linux amd64, place `joplin-md-sync-linux-amd64` in
-`$HOME/joplin-candidate/download/v2.1.0/`, using the version it reports, then
+`$HOME/joplin-candidate/download/v2.2.0/`, using the version it reports, then
 run:
 
 ```bash
 candidate_root="$HOME/joplin-candidate"
-candidate_version='2.1.0'
+candidate_version='2.2.0'
 candidate_asset='joplin-md-sync-linux-amd64'
 (cd "$candidate_root/download/v$candidate_version" && sha256sum "$candidate_asset" > SHA256SUMS.txt)
 candidate_url=$(python3 -c 'from pathlib import Path; import sys; print(Path(sys.argv[1]).resolve().as_uri())' "$candidate_root")
@@ -716,7 +716,7 @@ Or run the remote command from the quick runbook with only `--upgrade` after
 
 ```bash
 python3 install_joplin_terminal.py --upgrade \
-  --joplin-version 3.7.1 --joplin-md-sync-version 2.1.0
+  --joplin-version 3.7.1 --joplin-md-sync-version 2.2.0
 ```
 
 The installer resolves versions and downloads, verifies and smoke-tests a

@@ -168,7 +168,7 @@ hide:
           <tr><th scope="row">Other MCP clients</th><td>Local clients through 127.0.0.1</td><td>Local stdio with no listener, or authenticated Streamable HTTP over HTTPS</td></tr>
           <tr><th scope="row">Setup</th><td>Switches in the desktop settings</td><td>One installer configures Joplin Terminal, sync, tokens, and OAuth from your answers</td></tr>
           <tr><th scope="row">Authentication</th><td>The Web Clipper token in the request URL</td><td>A separate MCP bearer token, plus GitHub OAuth limited to one account</td></tr>
-          <tr><th scope="row">Attachments</th><td>Not exposed as tools</td><td>Read, upload, replace, and delete resources and their note links</td></tr>
+          <tr><th scope="row">Attachments</th><td>View images</td><td>View images; read, upload, replace, and delete any file, its recognized text, and its note links</td></tr>
           <tr><th scope="row">Bulk changes</th><td>Individual tool calls</td><td>Two-way Markdown sync with three-way diffs and dry-run pushes</td></tr>
           <tr><th scope="row">Search</th><td>Keyword and semantic search over the local embeddings index</td><td>Joplin keyword search; the tool guides assistants to retry with synonyms and word stems</td></tr>
         </tbody>

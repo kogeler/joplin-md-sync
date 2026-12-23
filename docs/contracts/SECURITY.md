@@ -99,14 +99,16 @@ arguments outside their validated domain adapters.
 ### `SEC-007` - Destructive boundaries match Joplin recovery capabilities
 
 **Contract:** Sync and direct note/notebook operations MUST use Joplin trash and
-support restore. Tag and resource deletion MAY be permanent because Joplin has
-no trash API for them and MUST be marked destructive in registry metadata.
+support restore. Tag, resource, and note history deletion MAY be permanent
+because Joplin has no trash API for them and MUST be marked destructive in
+registry metadata.
 MCP MUST report the actual deletion class.
 
 **Evidence:**
 
 - [`test_notebook_crud_nesting_notes_trash_and_restore`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_notebook_crud_nesting_notes_trash_and_restore`
 - [`test_tag_crud_listing_and_note_relations`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_tag_crud_listing_and_note_relations`
+- [`test_history_deletion_is_permanent_and_never_touches_the_note`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_history_deletion_is_permanent_and_never_touches_the_note`
 - [`test_resource_crud_content_and_note_relations`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_resource_crud_content_and_note_relations`
 - [`test_local_delete_propagated_to_trash`](../../tests/integration/test_push_pull.py) - `tests/integration/test_push_pull.py::PushTest::test_local_delete_propagated_to_trash`
 

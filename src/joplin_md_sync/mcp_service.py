@@ -4,16 +4,26 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import json
+import re
 import threading
 import time
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Mapping
 from typing import Any, NoReturn
 
 from joplin_md_sync.api import JoplinClient
-from joplin_md_sync.canonical import canonicalize_tags
-from joplin_md_sync.errors import ApiError, AuthError
+from joplin_md_sync.errors import ApiError, AuthError, NoteLockedError
+from joplin_md_sync.note_text import (
+    NoteTextError,
+    edit_body,
+    note_outline,
+    resolve_section,
+    search_excerpt,
+)
+from joplin_md_sync.revisions import REVISION_FIELDS, rebuild_revision
 
 ClientFactory = Callable[[], JoplinClient]
 
@@ -67,7 +77,38 @@ _EDITABLE_FIELDS = _TEXT_FIELDS | _INTEGER_FIELDS | _NUMBER_FIELDS | _BOOLEAN_FI
 _NOTEBOOK_EDITABLE_FIELDS = frozenset(
     {"title", "parent_id", "icon", "user_created_time", "user_updated_time"}
 )
+_NOTE_EDIT_ARGUMENTS = frozenset({"append", "prepend", "replace_text", "add_tags", "remove_tags"})
+_NOTE_LIST_ARGUMENTS = frozenset(
+    {"limit", "page", "order_by", "order_dir", "include_deleted", "include_conflicts"}
+)
+_NOTE_ORDER_FIELDS = frozenset({"id", "title", "created_time", "updated_time"})
 _MAX_RESOURCE_BYTES = 10 * 1024 * 1024
+# Base64 adds a third, which keeps one image within 5 MB of model input.
+_MAX_IMAGE_BYTES = 3_750_000
+_MAX_BATCH_NOTES = 20
+_CHANGE_TYPES = {1: "created", 2: "updated", 3: "deleted"}
+DEFAULT_BATCH_CHARS = 20_000
+
+
+class ToolPayload(dict[str, Any]):
+    """A structured tool result with extra MCP content blocks beside its JSON text."""
+
+    def __init__(self, data: Mapping[str, Any], *, content: tuple[dict[str, Any], ...]) -> None:
+        super().__init__(data)
+        self.content = content
+
+
+def _image_mime(data: bytes) -> str | None:
+    """Detect image formats that assistants can view, regardless of the stored MIME."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith((b"GIF87a", b"GIF89a")):
+        return "image/gif"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
 
 
 class JoplinMcpService:
@@ -88,6 +129,7 @@ class JoplinMcpService:
         self._availability_timeout = availability_timeout
         self._retry_delay = retry_delay
         self._create_lock = threading.RLock()
+        self._body_lock = threading.Lock()
 
     def _client_when_available(self) -> JoplinClient:
         deadline = time.monotonic() + self._availability_timeout
@@ -129,6 +171,14 @@ class JoplinMcpService:
     @classmethod
     def _resource_id(cls, value: object) -> str:
         return cls._item_id(value, name="resource_id")
+
+    @staticmethod
+    def _reject_unknown(arguments: Mapping[str, object], allowed: set[str]) -> None:
+        unknown = set(arguments) - allowed
+        if unknown:
+            raise ToolServiceError(
+                f"unsupported argument(s): {', '.join(sorted(unknown))}", code="INVALID_ARGUMENT"
+            )
 
     @staticmethod
     def _nonempty_text(value: object, *, name: str) -> str:
@@ -264,6 +314,73 @@ class JoplinMcpService:
         return value
 
     @staticmethod
+    def _integer(value: object, *, name: str, default: int, minimum: int) -> int:
+        if value is None:
+            return default
+        if isinstance(value, bool) or not isinstance(value, int) or value < minimum:
+            raise ToolServiceError(
+                f"{name} must be an integer of at least {minimum}", code="INVALID_ARGUMENT"
+            )
+        return value
+
+    @classmethod
+    def _page(cls, value: object) -> int:
+        return cls._integer(value, name="page", default=1, minimum=1)
+
+    @staticmethod
+    def _note_order(arguments: Mapping[str, object]) -> tuple[str, str]:
+        order_by = arguments.get("order_by", "id")
+        order_dir = arguments.get("order_dir", "asc")
+        if not isinstance(order_by, str) or order_by not in _NOTE_ORDER_FIELDS:
+            raise ToolServiceError(
+                f"order_by must be one of {', '.join(sorted(_NOTE_ORDER_FIELDS))}",
+                code="INVALID_ARGUMENT",
+            )
+        if order_dir not in ("asc", "desc"):
+            raise ToolServiceError("order_dir must be asc or desc", code="INVALID_ARGUMENT")
+        return order_by, str(order_dir).upper()
+
+    @staticmethod
+    def _listing(
+        name: str, items: list[dict[str, Any]], *, limit: int, page: int, has_more: bool
+    ) -> dict[str, Any]:
+        return {
+            name: items,
+            "count": len(items),
+            "limit": limit,
+            "page": page,
+            "has_more": has_more,
+        }
+
+    @classmethod
+    def _slice(
+        cls, name: str, items: list[dict[str, Any]], *, limit: int, page: int
+    ) -> dict[str, Any]:
+        end = page * limit
+        return cls._listing(
+            name, items[end - limit : end], limit=limit, page=page, has_more=len(items) > end
+        )
+
+    @staticmethod
+    def _text_window(text: str, *, offset: int, max_chars: int | None) -> dict[str, Any]:
+        end = len(text) if max_chars is None else min(len(text), offset + max_chars)
+        part = text[offset:end]
+        return {
+            "text": part,
+            "total_chars": len(text),
+            "offset": offset,
+            "returned_chars": len(part),
+            "has_more": end < len(text),
+        }
+
+    @classmethod
+    def _window_arguments(cls, arguments: Mapping[str, object]) -> tuple[int, int | None]:
+        offset = cls._integer(arguments.get("offset"), name="offset", default=0, minimum=0)
+        if arguments.get("max_chars") is None:
+            return offset, None
+        return offset, cls._integer(arguments["max_chars"], name="max_chars", default=0, minimum=1)
+
+    @staticmethod
     def _boolean(value: object, *, name: str, default: bool = False) -> bool:
         if value is None:
             return default
@@ -277,7 +394,8 @@ class JoplinMcpService:
             return ()
         if not isinstance(value, list) or any(not isinstance(item, str) for item in value):
             raise ToolServiceError("tags must be an array of strings", code="INVALID_ARGUMENT")
-        return canonicalize_tags(value)
+        titles = (unicodedata.normalize("NFC", item.strip()) for item in value)
+        return tuple(dict.fromkeys(title for title in titles if title))
 
     @staticmethod
     def _editable_fields(arguments: Mapping[str, object]) -> dict[str, Any]:
@@ -317,10 +435,20 @@ class JoplinMcpService:
         return fields
 
     @staticmethod
-    def _require_note(client: JoplinClient, note_id: str) -> dict[str, Any]:
-        note = client.get_note(
-            note_id, include_deleted=True, fields=JoplinClient.NOTE_METADATA_FIELDS
-        )
+    def _require_note(
+        client: JoplinClient, note_id: str, *, need_body: bool = False
+    ) -> dict[str, Any]:
+        """Load a note; a locked one comes without its body unless that is needed."""
+        fields = JoplinClient.NOTE_METADATA_FIELDS
+        try:
+            note = client.get_note(note_id, include_deleted=True, fields=fields)
+        except NoteLockedError:
+            if need_body:
+                raise
+            readable = ",".join(name for name in fields.split(",") if name != "body")
+            note = client.get_note(note_id, include_deleted=True, fields=readable)
+            if note is not None:
+                note["is_locked"] = 1
         if note is None:
             raise ToolServiceError(
                 f"note not found: {note_id}", code="NOTE_NOT_FOUND", details={"note_id": note_id}
@@ -443,7 +571,7 @@ class JoplinMcpService:
         metadata = {key: value for key, value in note.items() if key not in {"id", "title", "body"}}
         metadata["tags"] = tags
         metadata["notebook"] = notebook
-        metadata["resources"] = client.list_note_resources(note_id)
+        metadata["resources"] = [] if note.get("is_locked") else client.list_note_resources(note_id)
         return {
             "id": note_id,
             "title": str(note.get("title") or ""),
@@ -452,42 +580,92 @@ class JoplinMcpService:
         }
 
     @staticmethod
-    def _set_tags(client: JoplinClient, note_id: str, requested: tuple[str, ...]) -> None:
-        existing = {
-            str(tag.get("title") or "").strip().lower(): str(tag.get("id") or "")
-            for tag in client.list_note_tags(note_id)
-            if tag.get("title") and tag.get("id")
-        }
-        all_tags = {
-            str(tag.get("title") or "").strip().lower(): str(tag.get("id") or "")
-            for tag in client.list_tags()
-            if tag.get("title") and tag.get("id")
-        }
-        target = set(requested)
-        for title in sorted(target - set(existing)):
-            tag_id = all_tags.get(title)
-            if not tag_id:
-                created = client.create_tag(title)
-                tag_id = str(created.get("id") or "")
+    def _set_tags(
+        client: JoplinClient,
+        note_id: str,
+        requested: tuple[str, ...] | None,
+        *,
+        add: tuple[str, ...] = (),
+        remove: tuple[str, ...] = (),
+    ) -> None:
+        """Replace the tag set, or adjust the current one when none is requested.
+
+        An exact title wins; otherwise titles match without regard to case, and
+        a new tag keeps the given case. Joplin itself folds only ASCII case, so
+        titles such as "Проект" and "проект" can be two separate tags.
+        """
+        attached = [tag for tag in client.list_note_tags(note_id) if tag.get("id")]
+        wanted = add if requested is None else requested
+        known = [*attached, *client.list_tags()] if wanted else []
+        target: list[str] = []
+        for title in wanted:
+            tag = JoplinMcpService._matching_tag(known, title)
+            if tag is None:
+                tag = client.create_tag(title)
+                known.append({**tag, "title": title})
+            tag_id = str(tag.get("id") or "")
             if not tag_id:
                 raise ToolServiceError(
                     f"Joplin did not return an id for tag {title!r}", code="INVALID_API_RESPONSE"
                 )
-            client.add_tag_to_note(tag_id, note_id)
-        for title in sorted(set(existing) - target):
-            client.remove_tag_from_note(existing[title], note_id)
+            target.append(tag_id)
+        current = [str(tag["id"]) for tag in attached]
+        for tag_id in dict.fromkeys(target):
+            if tag_id not in current:
+                client.add_tag_to_note(tag_id, note_id)
+        if requested is None:
+            matches = (JoplinMcpService._matching_tag(attached, title) for title in remove)
+            dropped = {str(tag["id"]) for tag in matches if tag is not None} - set(target)
+        else:
+            dropped = set(current) - set(target)
+        for tag_id in current:
+            if tag_id in dropped:
+                client.remove_tag_from_note(tag_id, note_id)
+
+    @classmethod
+    def _matching_tag(cls, tags: list[dict[str, Any]], title: str) -> dict[str, Any] | None:
+        exact = (
+            tag for tag in tags if unicodedata.normalize("NFC", str(tag.get("title"))) == title
+        )
+        similar = (tag for tag in tags if cls._name_key(tag.get("title")) == cls._name_key(title))
+        return next(exact, None) or next(similar, None)
+
+    @classmethod
+    def _titled(cls, items: list[dict[str, Any]], pattern: object) -> list[dict[str, Any]]:
+        """Filter by title here: Joplin folds only ASCII case and treats _ and % as wildcards."""
+        parts = cls._name_key(cls._nonempty_text(pattern, name="title")).split("*")
+        expression = re.compile(".*".join(re.escape(part) for part in parts), re.DOTALL)
+        return [item for item in items if expression.fullmatch(cls._name_key(item.get("title")))]
 
     def list_notebooks(self, arguments: Mapping[str, object]) -> dict[str, Any]:
-        unknown = set(arguments) - {"limit", "include_deleted"}
-        if unknown:
-            raise ToolServiceError(
-                f"unsupported argument(s): {', '.join(sorted(unknown))}", code="INVALID_ARGUMENT"
-            )
-        limit = self._limit(arguments.get("limit"))
+        self._reject_unknown(
+            arguments, {"limit", "page", "title", "include_deleted", "include_note_counts"}
+        )
+        limit, page = self._limit(arguments.get("limit")), self._page(arguments.get("page"))
         include_deleted = self._boolean(arguments.get("include_deleted"), name="include_deleted")
+        counts = self._boolean(arguments.get("include_note_counts"), name="include_note_counts")
+        fields = JoplinClient.FOLDER_METADATA_FIELDS
         client = self._client_when_available()
-        notebooks = client.list_folders(include_deleted=include_deleted, max_results=limit)
-        return {"notebooks": notebooks, "count": len(notebooks), "limit": limit}
+        if "title" in arguments:
+            matches = self._titled(
+                client.list_folders(include_deleted=include_deleted), arguments["title"]
+            )
+            result = self._slice("notebooks", matches, limit=limit, page=page)
+        else:
+            params = {"include_deleted": 1} if include_deleted else None
+            notebooks, has_more = client.get_page(
+                "/folders", fields=fields, limit=limit, page=page, params=params
+            )
+            result = self._listing(
+                "notebooks", notebooks, limit=limit, page=page, has_more=has_more
+            )
+        if counts:
+            totals = Counter(
+                note.get("parent_id") for note in client.list_notes(fields="parent_id")
+            )
+            for notebook in result["notebooks"]:
+                notebook["note_count"] = totals[notebook.get("id")]
+        return result
 
     def get_notebook(self, notebook_id_value: object) -> dict[str, Any]:
         notebook_id = self._notebook_id(notebook_id_value)
@@ -611,56 +789,130 @@ class JoplinMcpService:
             "already_active": False,
         }
 
-    def list_notebook_notes(self, arguments: Mapping[str, object]) -> dict[str, Any]:
-        unknown = set(arguments) - {
-            "notebook_id",
-            "limit",
-            "include_deleted",
-            "include_conflicts",
+    def _note_page(
+        self, client: JoplinClient, path: str, arguments: Mapping[str, object]
+    ) -> dict[str, Any]:
+        limit, page = self._limit(arguments.get("limit")), self._page(arguments.get("page"))
+        order_by, order_dir = self._note_order(arguments)
+        params = {
+            name: 1
+            for name in ("include_deleted", "include_conflicts")
+            if self._boolean(arguments.get(name), name=name)
         }
-        if unknown:
-            raise ToolServiceError(
-                f"unsupported argument(s): {', '.join(sorted(unknown))}", code="INVALID_ARGUMENT"
-            )
-        notebook_id = self._notebook_id(arguments.get("notebook_id"))
-        limit = self._limit(arguments.get("limit"))
-        include_deleted = self._boolean(arguments.get("include_deleted"), name="include_deleted")
-        include_conflicts = self._boolean(
-            arguments.get("include_conflicts"), name="include_conflicts"
+        notes, has_more = client.get_page(
+            path,
+            fields=f"{JoplinClient.NOTE_SUMMARY_FIELDS},created_time",
+            limit=limit,
+            page=page,
+            params=params,
+            order_by=order_by,
+            order_dir=order_dir,
         )
+        return self._listing("notes", notes, limit=limit, page=page, has_more=has_more)
+
+    def list_notebook_notes(self, arguments: Mapping[str, object]) -> dict[str, Any]:
+        self._reject_unknown(arguments, {"notebook_id", *_NOTE_LIST_ARGUMENTS})
+        notebook_id = self._notebook_id(arguments.get("notebook_id"))
         client = self._client_when_available()
         self._require_notebook(client, notebook_id)
-        notes = client.list_folder_notes(
-            notebook_id,
-            include_deleted=include_deleted,
-            include_conflicts=include_conflicts,
-            max_results=limit,
-        )
-        return {"notebook_id": notebook_id, "notes": notes, "count": len(notes), "limit": limit}
+        return {
+            "notebook_id": notebook_id,
+            **self._note_page(client, f"/folders/{notebook_id}/notes", arguments),
+        }
 
     def list_notes(self, arguments: Mapping[str, object]) -> dict[str, Any]:
-        limit = self._limit(arguments.get("limit"))
-        include_deleted = self._boolean(arguments.get("include_deleted"), name="include_deleted")
-        include_conflicts = self._boolean(
-            arguments.get("include_conflicts"), name="include_conflicts"
-        )
-        unknown = set(arguments) - {"limit", "include_deleted", "include_conflicts"}
-        if unknown:
+        self._reject_unknown(arguments, set(_NOTE_LIST_ARGUMENTS))
+        return self._note_page(self._client_when_available(), "/notes", arguments)
+
+    def get_note(self, arguments: Mapping[str, object]) -> dict[str, Any]:
+        self._reject_unknown(arguments, {"note_id", "outline", "section", "offset", "max_chars"})
+        note_id = self._note_id(arguments.get("note_id"))
+        outline = self._boolean(arguments.get("outline"), name="outline")
+        offset, max_chars = self._window_arguments(arguments)
+        section_name = arguments.get("section")
+        if section_name is not None:
+            section_name = self._nonempty_text(section_name, name="section")
+        windowed = bool(offset) or max_chars is not None
+        if outline and (section_name is not None or windowed):
             raise ToolServiceError(
-                f"unsupported argument(s): {', '.join(sorted(unknown))}", code="INVALID_ARGUMENT"
+                "outline cannot be combined with section, offset, or max_chars",
+                code="INVALID_ARGUMENT",
             )
         client = self._client_when_available()
-        notes = client.list_notes(
-            include_deleted=include_deleted,
-            include_conflicts=include_conflicts,
-            max_results=limit,
-        )
-        return {"notes": notes, "count": len(notes), "limit": limit}
+        note = self._enrich_note(client, self._require_note(client, note_id, need_body=True))
+        body = note["body"]
+        if outline:
+            note.pop("body")
+            note["outline"] = note_outline(body)
+            note["body_chars"] = len(body)
+            return {"note": note}
+        if section_name is not None:
+            try:
+                section = resolve_section(body, section_name)
+            except NoteTextError as exc:
+                raise ToolServiceError(
+                    str(exc), code=exc.code, details={"note_id": note_id}
+                ) from None
+            body = body[section.start : section.end]
+            note["section"] = {"path": section.path, "heading": section.heading}
+        if section_name is not None or windowed:
+            window = self._text_window(body, offset=offset, max_chars=max_chars)
+            note["body"] = window.pop("text")
+            note["body_range"] = window
+        return {"note": note}
 
-    def get_note(self, note_id_value: object) -> dict[str, Any]:
-        note_id = self._note_id(note_id_value)
+    def get_notes(self, arguments: Mapping[str, object]) -> dict[str, Any]:
+        self._reject_unknown(arguments, {"note_ids", "max_chars"})
+        raw_ids = arguments.get("note_ids")
+        if not isinstance(raw_ids, list) or not raw_ids:
+            raise ToolServiceError("note_ids must be a non-empty array", code="INVALID_ARGUMENT")
+        note_ids = list(dict.fromkeys(self._item_id(item, name="note_ids[]") for item in raw_ids))
+        if len(note_ids) > _MAX_BATCH_NOTES:
+            raise ToolServiceError(
+                f"at most {_MAX_BATCH_NOTES} notes can be read in one call",
+                code="INVALID_ARGUMENT",
+            )
+        budget = self._integer(
+            arguments.get("max_chars"), name="max_chars", default=DEFAULT_BATCH_CHARS, minimum=1
+        )
         client = self._client_when_available()
-        return {"note": self._enrich_note(client, self._require_note(client, note_id))}
+        notes: list[dict[str, Any]] = []
+        missing: list[str] = []
+        locked: list[str] = []
+        titles: dict[str, str | None] = {"": None}
+        for note_id in note_ids:
+            try:
+                raw = client.get_note(
+                    note_id,
+                    include_deleted=True,
+                    fields=f"{JoplinClient.NOTE_SUMMARY_FIELDS},body,created_time,is_todo,"
+                    "todo_due,todo_completed",
+                )
+            except NoteLockedError:
+                locked.append(note_id)
+                continue
+            if raw is None:
+                missing.append(note_id)
+                continue
+            parent_id = str(raw.get("parent_id") or "")
+            if parent_id not in titles:
+                folder = client.get_folder(parent_id)
+                titles[parent_id] = str(folder.get("title") or "") if folder else None
+            raw["body"] = str(raw.get("body") or "")
+            raw["notebook_title"] = titles[parent_id]
+            raw["tags"] = sorted(
+                str(tag["title"]) for tag in client.list_note_tags(note_id) if tag.get("title")
+            )
+            notes.append(raw)
+        # Short notes take only what they need; the rest goes to the longer ones.
+        by_length = sorted(notes, key=lambda note: len(note["body"]))
+        for index, note in enumerate(by_length):
+            share = budget // (len(by_length) - index)
+            window = self._text_window(note["body"], offset=0, max_chars=share)
+            note["body"] = window.pop("text")
+            note["body_range"] = window
+            budget -= window["returned_chars"]
+        return {"notes": notes, "count": len(notes), "not_found": missing, "locked": locked}
 
     def create_note(self, arguments: Mapping[str, object]) -> dict[str, Any]:
         unknown = set(arguments) - _EDITABLE_FIELDS - {"tags", "notebook_title", "attachments"}
@@ -810,25 +1062,199 @@ class JoplinMcpService:
             result["created_resources"] = attached_resources
         return result
 
+    def list_note_changes(self, arguments: Mapping[str, object]) -> dict[str, Any]:
+        self._reject_unknown(arguments, {"cursor", "since"})
+        since = self._integer(arguments.get("since"), name="since", default=0, minimum=0)
+        cursor = arguments.get("cursor", "0")
+        if not isinstance(cursor, str) or not (cursor.isascii() and cursor.isdigit()):
+            raise ToolServiceError(
+                "cursor must be a value returned by this tool", code="INVALID_ARGUMENT"
+            )
+        client = self._client_when_available()
+        while True:
+            feed = client.get_events(cursor)
+            events = [
+                item
+                for item in feed.get("items") or []
+                if item.get("item_type") == 1 and int(item.get("created_time") or 0) >= since
+            ]
+            following = str(feed.get("cursor") or cursor)
+            has_more = bool(feed.get("has_more")) and following != cursor
+            cursor = following
+            if events or not has_more:
+                break
+        changes = []
+        for event in events:
+            note_id = str(event.get("item_id") or "")
+            change = {
+                "note_id": note_id,
+                "change": _CHANGE_TYPES.get(int(event.get("type") or 0), "updated"),
+                "time": event.get("created_time"),
+            }
+            # The feed reports a move to trash as an update, so check the note itself.
+            note = client.get_note(
+                note_id, include_deleted=True, fields="id,title,parent_id,deleted_time"
+            )
+            if note is None:
+                change["change"] = "deleted"
+            else:
+                change.update(title=note.get("title"), parent_id=note.get("parent_id"))
+                if note.get("deleted_time"):
+                    change["change"] = "trashed"
+            changes.append(change)
+        return {
+            "changes": changes,
+            "count": len(changes),
+            "cursor": cursor,
+            "has_more": has_more,
+        }
+
+    @staticmethod
+    def _note_revisions(client: JoplinClient, note_id: str) -> list[dict[str, Any]]:
+        return [
+            {"id": item.get("id"), "saved_time": item.get("item_updated_time")}
+            for item in client.list_revisions(fields="id,item_type,item_id,item_updated_time")
+            if item.get("item_id") == note_id and item.get("item_type") == 1
+        ]
+
+    def list_note_revisions(self, arguments: Mapping[str, object]) -> dict[str, Any]:
+        self._reject_unknown(arguments, {"note_id", "limit", "page"})
+        note_id = self._note_id(arguments.get("note_id"))
+        limit, page = self._limit(arguments.get("limit")), self._page(arguments.get("page"))
+        client = self._client_when_available()
+        # Joplin cannot filter revisions by note. A permanently deleted note
+        # keeps its history, so the note itself is not required to exist.
+        revisions = self._note_revisions(client, note_id)
+        revisions.sort(key=lambda item: item["saved_time"] or 0, reverse=True)
+        return {
+            "note_id": note_id,
+            **self._slice("revisions", revisions, limit=limit, page=page),
+        }
+
+    def delete_note_history(self, note_id_value: object) -> dict[str, Any]:
+        note_id = self._note_id(note_id_value)
+        client = self._client_when_available()
+        count = len(self._note_revisions(client, note_id))
+        if not count:
+            # Deleted notes keep their history, so only an unknown ID is an error.
+            self._require_note(client, note_id)
+        if not client.can_delete_note_history():
+            raise ToolServiceError(
+                "this Joplin version cannot delete note history; Joplin 3.6 or newer is required",
+                code="JOPLIN_VERSION_UNSUPPORTED",
+            )
+        client.delete_note_history(note_id)
+        return {
+            "note_id": note_id,
+            "deleted": True,
+            "permanent": True,
+            "deleted_revisions": count,
+        }
+
+    def get_note_revision(self, arguments: Mapping[str, object]) -> dict[str, Any]:
+        self._reject_unknown(arguments, {"revision_id", "offset", "max_chars"})
+        revision_id = self._item_id(arguments.get("revision_id"), name="revision_id")
+        offset, max_chars = self._window_arguments(arguments)
+        client = self._client_when_available()
+        revision = client.get_revision(revision_id, fields=REVISION_FIELDS)
+        if revision is None or revision.get("item_type") != 1:
+            raise ToolServiceError(
+                f"note revision not found: {revision_id}",
+                code="REVISION_NOT_FOUND",
+                details={"revision_id": revision_id},
+            )
+        content = rebuild_revision(
+            revision, lambda parent: client.get_revision(parent, fields=REVISION_FIELDS)
+        )
+        window = self._text_window(content["body"], offset=offset, max_chars=max_chars)
+        return {
+            "revision": {
+                "id": revision_id,
+                "note_id": revision.get("item_id"),
+                "saved_time": revision.get("item_updated_time"),
+                "title": content["title"],
+                "body": window.pop("text"),
+                "body_range": window,
+                "metadata": content["metadata"],
+            }
+        }
+
+    def _body_edit(self, arguments: Mapping[str, object]) -> dict[str, Any]:
+        """Validate append, prepend, and replace_text into edit_body arguments."""
+        edit: dict[str, Any] = {}
+        for name in ("append", "prepend"):
+            if name in arguments:
+                value = arguments[name]
+                if not isinstance(value, str) or not value:
+                    raise ToolServiceError(
+                        f"{name} must be a non-empty string", code="INVALID_ARGUMENT"
+                    )
+                edit[name] = value
+        if "replace_text" in arguments:
+            operation = arguments["replace_text"]
+            if not isinstance(operation, dict) or set(operation) != {"find", "replace"}:
+                raise ToolServiceError(
+                    "replace_text must contain exactly find and replace", code="INVALID_ARGUMENT"
+                )
+            if not all(isinstance(value, str) for value in operation.values()):
+                raise ToolServiceError(
+                    "replace_text.find and replace must be strings", code="INVALID_ARGUMENT"
+                )
+            if not operation["find"]:
+                raise ToolServiceError(
+                    "replace_text.find must be a non-empty string", code="INVALID_ARGUMENT"
+                )
+            edit.update(operation)
+        return edit
+
     def update_note(self, arguments: Mapping[str, object]) -> dict[str, Any]:
         note_id = self._note_id(arguments.get("note_id"))
-        fields = self._editable_fields(arguments)
+        fields = self._editable_fields(
+            {key: value for key, value in arguments.items() if key not in _NOTE_EDIT_ARGUMENTS}
+        )
         if "body" in fields and "body_html" in fields:
             raise ToolServiceError(
                 "body and body_html are mutually exclusive", code="INVALID_ARGUMENT"
             )
-        has_tags = "tags" in arguments
-        tags = self._tags(arguments.get("tags")) if has_tags else ()
-        if not fields and not has_tags:
+        edit = self._body_edit(arguments)
+        if edit and ("body" in fields or "body_html" in fields):
+            raise ToolServiceError(
+                "append, prepend, and replace_text cannot be combined with body or body_html",
+                code="INVALID_ARGUMENT",
+            )
+        tags = self._tags(arguments.get("tags")) if "tags" in arguments else None
+        add_tags = self._tags(arguments.get("add_tags"))
+        remove_tags = self._tags(arguments.get("remove_tags"))
+        if tags is not None and (add_tags or remove_tags):
+            raise ToolServiceError(
+                "tags replaces the whole set and cannot be combined with add_tags or remove_tags",
+                code="INVALID_ARGUMENT",
+            )
+        if set(add_tags) & set(remove_tags):
+            raise ToolServiceError(
+                "the same tag cannot be in add_tags and remove_tags", code="INVALID_ARGUMENT"
+            )
+        has_tags = tags is not None or bool(add_tags or remove_tags)
+        if not fields and not edit and not has_tags:
             raise ToolServiceError(
                 "at least one note field or tags must be provided", code="INVALID_ARGUMENT"
             )
         client = self._client_when_available()
-        self._require_note(client, note_id)
-        if fields:
-            client.update_note(note_id, fields)
+        # Partial edits read the body and write it back, so body writes must not interleave.
+        writes_body = bool(edit) or "body" in fields or "body_html" in fields
+        with self._body_lock if writes_body else contextlib.nullcontext():
+            note = self._require_note(client, note_id, need_body=bool(edit))
+            if edit:
+                try:
+                    fields["body"] = edit_body(str(note.get("body") or ""), **edit)
+                except NoteTextError as exc:
+                    raise ToolServiceError(
+                        str(exc), code=exc.code, details={"note_id": note_id}
+                    ) from None
+            if fields:
+                client.update_note(note_id, fields)
         if has_tags:
-            self._set_tags(client, note_id, tags)
+            self._set_tags(client, note_id, tags, add=add_tags, remove=remove_tags)
         return {"note": self._enrich_note(client, self._require_note(client, note_id))}
 
     def delete_note(self, note_id_value: object) -> dict[str, Any]:
@@ -858,29 +1284,36 @@ class JoplinMcpService:
         }
 
     def search_notes(self, arguments: Mapping[str, object]) -> dict[str, Any]:
-        unknown = set(arguments) - {"query", "limit"}
-        if unknown:
-            raise ToolServiceError(
-                f"unsupported argument(s): {', '.join(sorted(unknown))}", code="INVALID_ARGUMENT"
-            )
-        query = arguments.get("query")
-        if not isinstance(query, str) or not query.strip():
-            raise ToolServiceError("query must be a non-empty string", code="INVALID_ARGUMENT")
+        self._reject_unknown(arguments, {"query", "limit", "page"})
+        query = self._nonempty_text(arguments.get("query"), name="query")
         limit = self._limit(arguments.get("limit"), default=50)
+        page = self._page(arguments.get("page"))
         client = self._client_when_available()
-        notes = client.search_notes(query.strip(), max_results=limit)
-        return {"query": query.strip(), "notes": notes, "count": len(notes), "limit": limit}
+        notes, has_more = client.get_page(
+            "/search",
+            fields=f"{JoplinClient.NOTE_SUMMARY_FIELDS},body",
+            limit=limit,
+            page=page,
+            params={"query": query},
+            order_by=None,
+        )
+        for note in notes:
+            note.update(search_excerpt(str(note.pop("body", None) or ""), query))
+        return {
+            "query": query,
+            **self._listing("notes", notes, limit=limit, page=page, has_more=has_more),
+        }
 
     def list_tags(self, arguments: Mapping[str, object]) -> dict[str, Any]:
-        unknown = set(arguments) - {"limit"}
-        if unknown:
-            raise ToolServiceError(
-                f"unsupported argument(s): {', '.join(sorted(unknown))}", code="INVALID_ARGUMENT"
-            )
-        limit = self._limit(arguments.get("limit"))
+        self._reject_unknown(arguments, {"limit", "page", "title"})
+        limit, page = self._limit(arguments.get("limit")), self._page(arguments.get("page"))
+        fields = JoplinClient.TAG_METADATA_FIELDS
         client = self._client_when_available()
-        tags = client.list_tags(max_results=limit)
-        return {"tags": tags, "count": len(tags), "limit": limit}
+        if "title" in arguments:
+            matches = self._titled(client.list_tags(), arguments["title"])
+            return self._slice("tags", matches, limit=limit, page=page)
+        tags, has_more = client.get_page("/tags", fields=fields, limit=limit, page=page)
+        return self._listing("tags", tags, limit=limit, page=page, has_more=has_more)
 
     def get_tag(self, tag_id_value: object) -> dict[str, Any]:
         tag_id = self._tag_id(tag_id_value)
@@ -932,17 +1365,21 @@ class JoplinMcpService:
         return {"tag_id": tag_id, "deleted": True, "permanent": True}
 
     def list_tag_notes(self, arguments: Mapping[str, object]) -> dict[str, Any]:
-        unknown = set(arguments) - {"tag_id", "limit"}
-        if unknown:
-            raise ToolServiceError(
-                f"unsupported argument(s): {', '.join(sorted(unknown))}", code="INVALID_ARGUMENT"
-            )
+        self._reject_unknown(arguments, {"tag_id", "limit", "page"})
         tag_id = self._tag_id(arguments.get("tag_id"))
-        limit = self._limit(arguments.get("limit"))
+        limit, page = self._limit(arguments.get("limit")), self._page(arguments.get("page"))
         client = self._client_when_available()
         self._require_tag(client, tag_id)
-        notes = client.list_tag_notes(tag_id, max_results=limit)
-        return {"tag_id": tag_id, "notes": notes, "count": len(notes), "limit": limit}
+        notes, has_more = client.get_page(
+            f"/tags/{tag_id}/notes",
+            fields="id,parent_id,title,updated_time",
+            limit=limit,
+            page=page,
+        )
+        return {
+            "tag_id": tag_id,
+            **self._listing("notes", notes, limit=limit, page=page, has_more=has_more),
+        }
 
     def add_tag_to_note(self, arguments: Mapping[str, object]) -> dict[str, Any]:
         unknown = set(arguments) - {"tag_id", "note_id"}
@@ -989,20 +1426,56 @@ class JoplinMcpService:
         }
 
     def list_resources(self, arguments: Mapping[str, object]) -> dict[str, Any]:
-        unknown = set(arguments) - {"limit"}
-        if unknown:
-            raise ToolServiceError(
-                f"unsupported argument(s): {', '.join(sorted(unknown))}", code="INVALID_ARGUMENT"
-            )
-        limit = self._limit(arguments.get("limit"))
+        self._reject_unknown(arguments, {"limit", "page"})
+        limit, page = self._limit(arguments.get("limit")), self._page(arguments.get("page"))
         client = self._client_when_available()
-        resources = client.list_resources(max_results=limit)
-        return {"resources": resources, "count": len(resources), "limit": limit}
+        resources, has_more = client.get_page(
+            "/resources", fields=JoplinClient.RESOURCE_METADATA_FIELDS, limit=limit, page=page
+        )
+        return self._listing("resources", resources, limit=limit, page=page, has_more=has_more)
 
-    def get_resource(self, resource_id_value: object) -> dict[str, Any]:
+    def get_resource(self, arguments: Mapping[str, object]) -> dict[str, Any]:
+        self._reject_unknown(arguments, {"resource_id", "include_ocr_text", "offset", "max_chars"})
+        resource_id = self._resource_id(arguments.get("resource_id"))
+        include_ocr = self._boolean(arguments.get("include_ocr_text"), name="include_ocr_text")
+        offset, max_chars = self._window_arguments(arguments)
+        if not include_ocr and (offset or max_chars is not None):
+            raise ToolServiceError(
+                "offset and max_chars require include_ocr_text", code="INVALID_ARGUMENT"
+            )
+        client = self._client_when_available()
+        result = {"resource": self._require_resource(client, resource_id)}
+        if include_ocr:
+            stored = client.get_resource(resource_id, fields="id,ocr_text") or {}
+            result["ocr"] = self._text_window(
+                str(stored.get("ocr_text") or ""), offset=offset, max_chars=max_chars
+            )
+        return result
+
+    def read_image(self, resource_id_value: object) -> dict[str, Any]:
         resource_id = self._resource_id(resource_id_value)
         client = self._client_when_available()
-        return {"resource": self._require_resource(client, resource_id)}
+        resource = self._require_resource(client, resource_id)
+        size = resource.get("size")
+        data = b""
+        if not isinstance(size, int) or size <= _MAX_IMAGE_BYTES:
+            data = client.get_resource_file(resource_id)
+            size = len(data)
+        if size > _MAX_IMAGE_BYTES:
+            raise ToolServiceError(
+                f"image exceeds {_MAX_IMAGE_BYTES} bytes",
+                code="RESOURCE_TOO_LARGE",
+                details={"max_bytes": _MAX_IMAGE_BYTES, "actual_bytes": size},
+            )
+        mime = _image_mime(data)
+        if mime is None:
+            raise ToolServiceError(
+                "resource is not a PNG, JPEG, GIF, or WebP image",
+                code="UNSUPPORTED_IMAGE",
+                details={"resource_id": resource_id, "mime": resource.get("mime")},
+            )
+        image = {"type": "image", "data": base64.b64encode(data).decode("ascii"), "mimeType": mime}
+        return ToolPayload({"resource": resource}, content=(image,))
 
     def read_resource(self, resource_id_value: object) -> dict[str, Any]:
         resource_id = self._resource_id(resource_id_value)
@@ -1113,27 +1586,30 @@ class JoplinMcpService:
         return {"resource_id": resource_id, "deleted": True, "permanent": True}
 
     def list_note_resources(self, arguments: Mapping[str, object]) -> dict[str, Any]:
-        unknown = set(arguments) - {"note_id", "limit"}
-        if unknown:
-            raise ToolServiceError(
-                f"unsupported argument(s): {', '.join(sorted(unknown))}", code="INVALID_ARGUMENT"
-            )
+        self._reject_unknown(arguments, {"note_id", "limit", "page"})
         note_id = self._note_id(arguments.get("note_id"))
-        limit = self._limit(arguments.get("limit"))
+        limit, page = self._limit(arguments.get("limit")), self._page(arguments.get("page"))
         client = self._client_when_available()
         self._require_note(client, note_id)
-        resources = client.list_note_resources(note_id, max_results=limit)
-        return {"note_id": note_id, "resources": resources, "count": len(resources), "limit": limit}
+        resources, has_more = client.get_page(
+            f"/notes/{note_id}/resources",
+            fields=JoplinClient.RESOURCE_METADATA_FIELDS,
+            limit=limit,
+            page=page,
+        )
+        return {
+            "note_id": note_id,
+            **self._listing("resources", resources, limit=limit, page=page, has_more=has_more),
+        }
 
     def list_resource_notes(self, arguments: Mapping[str, object]) -> dict[str, Any]:
-        unknown = set(arguments) - {"resource_id", "limit"}
-        if unknown:
-            raise ToolServiceError(
-                f"unsupported argument(s): {', '.join(sorted(unknown))}", code="INVALID_ARGUMENT"
-            )
+        self._reject_unknown(arguments, {"resource_id", "limit", "page"})
         resource_id = self._resource_id(arguments.get("resource_id"))
-        limit = self._limit(arguments.get("limit"))
+        limit, page = self._limit(arguments.get("limit")), self._page(arguments.get("page"))
         client = self._client_when_available()
         self._require_resource(client, resource_id)
-        notes = client.list_resource_notes(resource_id, max_results=limit)
-        return {"resource_id": resource_id, "notes": notes, "count": len(notes), "limit": limit}
+        notes = client.list_resource_notes(resource_id, max_results=page * limit + 1)
+        return {
+            "resource_id": resource_id,
+            **self._slice("notes", notes, limit=limit, page=page),
+        }

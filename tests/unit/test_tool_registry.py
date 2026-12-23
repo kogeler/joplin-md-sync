@@ -79,7 +79,7 @@ def test_registry_builds_every_tool_with_effects_matching_their_names() -> None:
         raise AssertionError("building the registry must not contact Joplin")
 
     registry = build_tool_registry(JoplinMcpService(unavailable_client, availability_timeout=0))
-    assert len(registry) == 30
+    assert len(registry) == 36
     # The registry already rejects unknown effects; check that each declared
     # effect matches what the tool name promises to clients.
     expected_effects = {

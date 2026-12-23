@@ -56,9 +56,9 @@ Native release executables include Python.
 ## Install
 
 ```bash
-python -m pip install "joplin-md-sync==2.1.0"
+python -m pip install "joplin-md-sync==2.2.0"
 # or:
-pipx install "joplin-md-sync==2.1.0"
+pipx install "joplin-md-sync==2.2.0"
 python joplin-md-sync.pyz --help
 ./joplin-md-sync-linux-amd64 version
 ```

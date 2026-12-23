@@ -9,6 +9,28 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.helpers import WorkspaceTestCase
 
 
+class LockedNoteTest(WorkspaceTestCase):
+    def test_locked_note_is_neither_deleted_nor_overwritten(self):
+        self.init_and_pull()
+        store = self.server.store
+        path = self.find_note_file("Kubernetes")
+        original = path.read_text(encoding="utf-8")
+        store.notes[self.note_k8s].update(is_locked=1, body="ciphertext", updated_time=store.tick())
+        for placeholder in (False, True):
+            with self.subTest(placeholder=placeholder):
+                store.locked_placeholder = placeholder
+                result = self.cli(
+                    "pull", "--root", str(self.root), "--propagate-deletes", "--json", expect=0
+                )
+                self.assertEqual(result.json["execution"]["applied"], 0)
+                self.assertEqual(path.read_text(encoding="utf-8"), original)
+        path.write_text(original + "\nlocal edit\n", encoding="utf-8")
+        result = self.cli("push", "--root", str(self.root), "--json")
+        self.assertNotEqual(result.exit_code, 0)
+        self.assertEqual(store.notes[self.note_k8s]["body"], "ciphertext")
+        self.assertIn("local edit", path.read_text(encoding="utf-8"))
+
+
 class PushTest(WorkspaceTestCase):
     def test_local_edit_then_push(self):
         self.init_and_pull()

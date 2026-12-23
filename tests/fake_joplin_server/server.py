@@ -3,11 +3,16 @@
 Behavioral fidelity that matters for sync correctness:
 * pagination with ``limit``/``page``/``has_more`` and ``order_by``;
 * ``PUT`` merges only the supplied fields;
+* tag titles keep their case and match without regard to it;
 * note ``updated_time`` bumps on note writes but NOT on tag operations;
 * ``DELETE`` moves to trash (``deleted_time``) unless ``permanent=1``;
 * trashed/conflict notes are hidden unless ``include_deleted``/
   ``include_conflicts`` is passed;
-* every endpoint except ``/ping`` requires the token.
+* every endpoint except ``/ping`` requires the token;
+* the content of a note with ``is_locked`` is refused with 403 and lists omit
+  the note, as Joplin 3.7 does when its note lock is enabled. With
+  ``locked_placeholder`` lists include it and its body is a fixed text, as in
+  Joplin 3.8.
 
 Failure injection: set ``server.before_request`` to a callable
 ``(method, path, query) -> "abort" | None``. Returning ``"abort"`` closes the
@@ -17,6 +22,7 @@ also mutate the store (e.g. to simulate a concurrent editor) or reset itself.
 
 from __future__ import annotations
 
+import fnmatch
 import json
 import threading
 import urllib.parse
@@ -36,6 +42,11 @@ class FakeStore:
         self.note_tags: set[tuple[str, str]] = set()  # (tag_id, note_id)
         self.resources: dict[str, dict[str, Any]] = {}
         self.resource_files: dict[str, bytes] = {}
+        self.revisions: dict[str, dict[str, Any]] = {}
+        # Joplin before 3.6 treats DELETE /notes/:id/anything as deleting the note.
+        self.ignores_note_links = False
+        self.locked_placeholder = False
+        self.events: list[dict[str, Any]] = []  # filled by tests; ids ascend
         self._clock = 1_700_000_000_000
 
     def tick(self) -> int:
@@ -80,7 +91,7 @@ class FakeStore:
 
     def add_tag(self, title: str, tag_id: str | None = None) -> str:
         tid = tag_id or uuid.uuid4().hex
-        self.tags[tid] = {"id": tid, "title": title.strip().lower()}
+        self.tags[tid] = {"id": tid, "title": title.strip()}
         return tid
 
     def tag_note(self, tag_id: str, note_id: str) -> None:
@@ -219,6 +230,20 @@ class _Handler(BaseHTTPRequestHandler):
             chunk = [{k: item.get(k) for k in keys if k in item or k in keys} for item in chunk]
         return {"items": chunk, "has_more": start + limit < len(items)}
 
+    def _locked_content(self, method: str, parts: list[str], query: dict[str, str]) -> bool:
+        if method == "GET" and parts[2:] == ["resources"]:
+            error = "The resources of a locked note cannot be listed through the API"
+        elif method == "GET" and len(parts) == 2 and "body" in query.get("fields", "").split(","):
+            if self.server.store.locked_placeholder:
+                body = "The content of this note is locked"
+                self._reply(200, {**self.server.store.notes[parts[1]], "body": body})
+                return True
+            error = "The body of a locked note cannot be read through the API"
+        else:
+            return False
+        self._reply(403, {"error": error})
+        return True
+
     # --- routing --------------------------------------------------------
 
     def _route(
@@ -233,6 +258,8 @@ class _Handler(BaseHTTPRequestHandler):
                         items = [n for n in items if not n.get("deleted_time")]
                     if not query.get("include_conflicts"):
                         items = [n for n in items if not n.get("is_conflict")]
+                    if not store.locked_placeholder:
+                        items = [n for n in items if not n.get("is_locked")]
                     self._reply(200, self._paginate(items, query))
                     return
                 if method == "POST":
@@ -278,7 +305,24 @@ class _Handler(BaseHTTPRequestHandler):
                             store.notes[nid][key] = data[key]
                     self._reply(200, store.notes[nid])
                     return
+            if method == "DELETE" and len(parts) == 3:
+                if self.server.store.ignores_note_links:
+                    if parts[1] in store.notes:
+                        store.notes[parts[1]]["deleted_time"] = store.tick()
+                    self._reply(200, {})
+                elif parts[2] == "revisions":
+                    store.revisions = {
+                        key: item
+                        for key, item in store.revisions.items()
+                        if item["item_id"] != parts[1]
+                    }
+                    self._reply(200, {})
+                else:
+                    self._reply(404, {"error": "Not Found"})
+                return
             note = store.notes[parts[1]]
+            if note.get("is_locked") and self._locked_content(method, parts, query):
+                return
             if len(parts) == 2:
                 if method == "GET":
                     # Real Joplin returns trashed notes on single-note GET
@@ -353,6 +397,15 @@ class _Handler(BaseHTTPRequestHandler):
 
         elif parts[0] == "search" and method == "GET":
             raw_query = query.get("query", "").strip().lower()
+            if query.get("type") in {"folder", "tag"}:
+                titled = store.folders if query["type"] == "folder" else store.tags
+                matches = [
+                    item
+                    for item in titled.values()
+                    if fnmatch.fnmatchcase(str(item["title"]).lower(), raw_query)
+                ]
+                self._reply(200, self._paginate(matches, query))
+                return
             terms = [term for term in raw_query.split() if ":" not in term]
             notes = [
                 note
@@ -438,9 +491,9 @@ class _Handler(BaseHTTPRequestHandler):
                     return
                 if method == "POST":
                     data = self._read_json()
-                    title = (data.get("title") or "").strip().lower()
+                    title = (data.get("title") or "").strip()
                     for tag in store.tags.values():
-                        if tag["title"] == title:
+                        if tag["title"].lower() == title.lower():
                             self._reply(200, tag)
                             return
                     tid = store.add_tag(title)
@@ -486,7 +539,7 @@ class _Handler(BaseHTTPRequestHandler):
             if len(parts) == 2 and method == "PUT":
                 data = self._read_json()
                 if "title" in data:
-                    store.tags[parts[1]]["title"] = str(data["title"]).strip().lower()
+                    store.tags[parts[1]]["title"] = str(data["title"]).strip()
                 store.tags[parts[1]]["updated_time"] = store.tick()
                 self._reply(200, store.tags[parts[1]])
                 return
@@ -542,11 +595,28 @@ class _Handler(BaseHTTPRequestHandler):
                 return
 
         elif parts[0] == "events" and method == "GET":
-            self._reply(200, {"items": [], "has_more": False, "cursor": "fake-cursor-1"})
+            if "cursor" not in query:
+                last = store.events[-1]["id"] if store.events else 0
+                self._reply(200, {"items": [], "has_more": False, "cursor": str(last)})
+                return
+            position = int(query["cursor"])
+            items = [event for event in store.events if event["id"] > position][:100]
+            cursor = str(items[-1]["id"] if items else position)
+            self._reply(200, {"items": items, "has_more": len(items) >= 100, "cursor": cursor})
+            return
+
+        elif parts == ["revisions"] and method == "POST":
+            data = self._read_json()
+            data.setdefault("id", uuid.uuid4().hex)
+            store.revisions[data["id"]] = data
+            self._reply(200, data)
             return
 
         elif parts[0] == "revisions" and method == "GET":
-            self._reply(200, {"items": [], "has_more": False})
+            if len(parts) == 1:
+                self._reply(200, self._paginate(list(store.revisions.values()), query))
+            else:
+                self._reply(200, store.revisions[parts[1]])
             return
 
         raise KeyError("/".join(parts))

@@ -204,7 +204,7 @@ test-full: venv-test ## full runtime suite with coverage reports and gate
 		--cov-report=xml:$(ARTIFACTS)/coverage.xml --cov-fail-under=$(COVERAGE_MIN)
 	$(PYTHON_TEST) -m coverage report --format=markdown > $(ARTIFACTS)/coverage-report.md
 
-test-live: venv-test ## live protocols against ephemeral Joplin Desktop 3.6.15 (Linux AMD64)
+test-live: venv-test ## live protocols against ephemeral Joplin Desktop 3.7.27 (Linux AMD64)
 	$(PYTHON_TEST) -m pytest -q tests_live
 
 test-live-stdio-standalone: standalone venv-test ## native stdio acceptance against ephemeral Joplin Desktop
@@ -275,9 +275,9 @@ release-inventory: TAG = v$(VERSION)
 release-inventory: REQUIRE_ALL_STANDALONES = 1
 release-inventory: zipapp checksums verify-release smoke-wheel smoke-zipapp release-notes ## build the zipapp, then verify and smoke the complete release inventory in dist/
 
-check: lock-check lint typecheck bandit syntax test verify-release ## local source and native lock gates
+check: lock-check format-check lint typecheck bandit syntax test verify-release ## local source and native lock gates
 
-ci: lint typecheck bandit syntax test-full oauth-acceptance-report test-service-installer verify-release \
+ci: format-check lint typecheck bandit syntax test-full oauth-acceptance-report test-service-installer verify-release \
 	lock-check docs-audit validate-actions mcp-registry-check ## Linux CI quality contract; CI audits separately
 
 build: venv-package ## reproducibly build wheel and sdist into dist/

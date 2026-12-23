@@ -73,7 +73,7 @@ lint. `make audit` audits all locked dependency groups strictly; CI runs it as
 a separate job, which on a pull request fails only on vulnerabilities the change
 introduces. Podman or Docker is needed for the immutable workflow linter. Reusable CI follows the quality job with a
 separate Linux AMD64 `make test-live` gate. The live target downloads the
-checksum-pinned official Joplin Desktop 3.6.15 Debian binary, extracts it
+checksum-pinned official Joplin Desktop 3.7.27 Debian binary, extracts it
 without installing system packages, and runs it with Xvfb, `HOME`, XDG paths,
 and its profile isolated under `/tmp`. Python stops the process groups and
 removes the complete temporary tree after the session. Local runs require

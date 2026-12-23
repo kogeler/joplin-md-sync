@@ -24,7 +24,7 @@ from joplin_md_sync.auth import (
 )
 from joplin_md_sync.errors import AuthError
 from joplin_md_sync.json_safety import json_nesting_exceeds
-from joplin_md_sync.mcp_service import JoplinMcpService
+from joplin_md_sync.mcp_service import JoplinMcpService, ToolPayload
 from joplin_md_sync.tool_executor import ToolExecutor
 from joplin_md_sync.tool_registry import ToolRegistry, build_tool_registry
 
@@ -61,7 +61,10 @@ class McpDispatcher:
     def _tool_result(payload: JsonObject, *, is_error: bool = False) -> JsonObject:
         text = json.dumps(payload, ensure_ascii=False, sort_keys=True)
         return {
-            "content": [{"type": "text", "text": text}],
+            "content": [
+                {"type": "text", "text": text},
+                *(payload.content if isinstance(payload, ToolPayload) else ()),
+            ],
             "structuredContent": payload,
             "isError": is_error,
         }
@@ -128,7 +131,8 @@ class McpDispatcher:
                         "Read and modify Joplin notes through the Joplin Data API. "
                         "Create tools reject an existing natural identity; use the "
                         "returned ID with the corresponding update tool. "
-                        "Delete moves notes to trash and never permanently deletes them. "
+                        "Delete moves notes to trash and never permanently deletes them; "
+                        "deleting tags, resources, or note history is permanent. "
                         "Note search matches keywords, not meaning: try several short "
                         "queries with synonyms and word stems before reporting that "
                         "nothing was found."

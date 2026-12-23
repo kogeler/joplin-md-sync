@@ -23,7 +23,7 @@ from typing import Any
 from joplin_md_sync import models
 from joplin_md_sync.api import AmbiguousWriteError, JoplinClient
 from joplin_md_sync.canonical import canonicalize_body, canonicalize_tags, note_hashes
-from joplin_md_sync.errors import ConcurrentModificationError, WorkspaceError
+from joplin_md_sync.errors import ConcurrentModificationError, NoteLockedError, WorkspaceError
 from joplin_md_sync.journal import (
     OP_APPLIED,
     OP_FAILED,
@@ -83,6 +83,7 @@ def build_remote_snapshot(client: JoplinClient, base_notes: dict[str, BaseNote])
 
     conflict_notes: list[tuple[str, str]] = []
     trashed: set[str] = set()
+    locked: set[str] = set()
     for raw in client.list_notes(include_deleted=True, include_conflicts=True):
         nid = raw["id"]
         if raw.get("deleted_time"):
@@ -96,7 +97,11 @@ def build_remote_snapshot(client: JoplinClient, base_notes: dict[str, BaseNote])
         if base is not None and base.updated_time == updated_time:
             body = base.body  # unchanged since last sync; avoid a body fetch
         else:
-            full = client.get_note(nid)
+            try:
+                full = client.get_note(nid)
+            except NoteLockedError:
+                locked.add(nid)
+                continue
             if full is None or full.get("deleted_time") or full.get("is_conflict"):
                 # Disappeared between the two reads; treat as trashed.
                 trashed.add(nid)
@@ -110,6 +115,26 @@ def build_remote_snapshot(client: JoplinClient, base_notes: dict[str, BaseNote])
             body=body,
             updated_time=updated_time,
             tags=canonicalize_tags(note_tags.get(nid, set())),
+        )
+
+    # Joplin omits locked notes from lists. They still exist, so keep them as
+    # last synchronized instead of reporting a deletion.
+    for nid, base in base_notes.items():
+        if nid in snapshot.notes or nid in trashed:
+            continue
+        if nid not in locked:
+            try:
+                client.get_note(nid)
+                continue
+            except NoteLockedError:
+                pass
+        snapshot.notes[nid] = RemoteNote(
+            id=nid,
+            parent_id=base.parent_id,
+            title=base.title,
+            body=base.body,
+            updated_time=base.updated_time,
+            tags=base.tags,
         )
 
     snapshot.conflict_notes = tuple(sorted(conflict_notes))

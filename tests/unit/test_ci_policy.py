@@ -268,9 +268,9 @@ def test_pr_body_writes_only_for_same_repository_pull_requests() -> None:
     assert "    if: github.event.pull_request.head.repo.full_name == github.repository\n" in jobs
     assert "    permissions:\n      contents: read\n      pull-requests: write\n" in jobs
     assert "refusing concurrent overwrite" in jobs
-    checkout = jobs.split("- name: Check out pull request head", 1)[1].split(
-        "\n      - name:", 1
-    )[0]
+    checkout = jobs.split("- name: Check out pull request head", 1)[1].split("\n      - name:", 1)[
+        0
+    ]
     assert "persist-credentials: false" in checkout
     assert "ref: ${{ github.event.pull_request.head.sha }}" in checkout
 

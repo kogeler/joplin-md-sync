@@ -108,24 +108,29 @@ an authentication check.
 
 | Tool | Behavior |
 | --- | --- |
-| `joplin_list_notebooks` | List active or trashed notebooks and parent relationships |
+| `joplin_list_notebooks` | List active or trashed notebooks and parent relationships; filter by title and count notes |
 | `joplin_get_notebook` | Read notebook metadata and trash state |
 | `joplin_create_notebook` | Create a root or nested notebook; reject an occupied sibling title |
 | `joplin_update_notebook` | Rename, move, or update notebook metadata |
 | `joplin_delete_notebook` / `joplin_restore_notebook` | Move to trash or restore; never permanently delete |
 | `joplin_list_notebook_notes` | List notes directly contained in a notebook |
 | `joplin_list_notes` | List note IDs and core metadata, without bodies |
-| `joplin_get_note` | Read Markdown body, tags, notebook, timestamps, todo/source metadata |
+| `joplin_get_note` | Read Markdown body, tags, notebook, timestamps, todo/source and sharing metadata; optionally only the outline, one section, or a range of characters |
+| `joplin_get_notes` | Read up to 20 notes in one call within a shared character budget |
+| `joplin_list_note_changes` | List the latest change of each note since a cursor or time: created, updated, trashed, or permanently deleted |
+| `joplin_list_note_revisions` / `joplin_get_note_revision` | List the saved versions of a note and read one of them |
+| `joplin_delete_note_history` | Permanently delete all saved versions of a note, keeping its current text |
 | `joplin_create_note` | Create Markdown/HTML notes with metadata, tags, and base64 attachments; reject an occupied title in the destination notebook |
-| `joplin_update_note` | Partially update content/metadata; supplied tags replace the tag set |
+| `joplin_update_note` | Partially update content/metadata; append, prepend, or replace one passage; replace the tag set or add and remove single tags |
 | `joplin_delete_note` / `joplin_restore_note` | Move a note to trash or restore it |
-| `joplin_search_notes` | Search by keywords with the normal Joplin search syntax, most relevant first |
-| `joplin_list_tags` / `joplin_get_tag` | List or read tag metadata |
+| `joplin_search_notes` | Search by keywords with the normal Joplin search syntax, most relevant first, with a snippet and the matching section |
+| `joplin_list_tags` / `joplin_get_tag` | List tags, optionally by title, or read tag metadata |
 | `joplin_create_tag` / `joplin_update_tag` | Create a unique normalized title or rename a tag |
 | `joplin_delete_tag` | Permanently delete a tag and its note associations |
 | `joplin_list_tag_notes` | List notes associated with a tag |
 | `joplin_add_tag_to_note` / `joplin_remove_tag_from_note` | Change one tag relation without replacing other tags |
-| `joplin_list_resources` / `joplin_get_resource` | List or read attachment metadata |
+| `joplin_list_resources` / `joplin_get_resource` | List or read attachment metadata, optionally with the text Joplin recognized in the file |
+| `joplin_read_image` | Show a PNG, JPEG, GIF, or WebP attachment to the assistant as an image |
 | `joplin_read_resource` | Return attachment content as base64, up to 10 MiB decoded |
 | `joplin_create_resource` / `joplin_update_resource` | Upload a unique resource identity or replace binary content and metadata |
 | `joplin_delete_resource` | Permanently delete an attachment |
@@ -139,9 +144,77 @@ quotes, `title:`, `body:`, `tag:`, `notebook:` and `-term` narrow the result.
 Assistants are asked to retry with synonyms, stems and the notes' other
 languages before reporting that nothing was found.
 
-List and search results accept a bounded `limit` (maximum 100). Use
-`joplin_list_notebooks` before create/move operations to obtain `parent_id`.
-Tool results contain both JSON text and MCP `structuredContent`.
+List and search results accept a bounded `limit` (maximum 100) and a `page`.
+While a result has `has_more: true`, request the next page. Note lists also
+accept `order_by` and `order_dir`; `updated_time` with `desc` returns recently
+changed notes first. `joplin_list_notebooks` and `joplin_list_tags` accept a
+`title` in which `*` is a wildcard. Use `joplin_list_notebooks` before
+create/move operations to obtain `parent_id`. Tool results contain both JSON
+text and MCP `structuredContent`; `joplin_read_image` adds an image block.
+
+### Read long notes
+
+A search result names the `section` that contains the match. Pass that path, or
+an exact heading text, as `section` to `joplin_get_note` to read only that
+section and its subsections. `outline: true` returns the paths, headings, and
+sizes of all sections instead of the body. Path `0` is the text before the
+first heading. For a note without headings use `offset` and `max_chars`. When
+only a part is returned, `body_range` reports the total length and whether more
+text follows. An unknown section returns `SECTION_NOT_FOUND`, and a heading
+that occurs more than once returns `SECTION_AMBIGUOUS` with the possible paths.
+
+### Change part of a note
+
+`append`, `prepend`, and `replace_text` change the body without sending all of
+it. Added text starts on its own line. `replace_text.find` must occur exactly
+once; otherwise the call changes nothing and returns `TEXT_NOT_FOUND` or
+`TEXT_AMBIGUOUS`. These edits combine with each other but not with `body` or
+`body_html`. The Data API has no conditional writes: the tool reads the body and
+immediately writes it back, so do not edit the same note in Joplin at that
+moment.
+
+An exact tag title wins; otherwise titles match regardless of case and the
+existing tag is reused as it is. A new tag keeps the case it was given.
+
+### Note history
+
+`joplin_list_note_revisions` lists the versions Joplin saved, newest first,
+including those of a deleted note. Joplin saves them periodically and removes
+old ones according to its note history settings. To restore a version, read it
+with `joplin_get_note_revision` and write the text back with
+`joplin_update_note`. `REVISION_UNREADABLE` means that the stored chain of
+changes is incomplete or still encrypted.
+
+`joplin_delete_note_history` permanently deletes all saved versions, for
+example after a password was pasted into a note. Remove the secret from the
+current text first, because Joplin saves that text as a new version later. The
+deletion reaches every device through sync. The
+tool carries `destructiveHint: true` and needs Joplin 3.6 or newer; an older
+version returns `JOPLIN_VERSION_UNSUPPORTED` and nothing changes.
+
+### Changes and deletions
+
+`joplin_list_note_changes` reads Joplin's change log, oldest first, for up to
+90 days. The log holds only the latest change of each note, so a note created
+and then edited is listed as `updated`. Keep the returned `cursor` and pass it later to see only newer
+changes, or use `since` to start at a time. `trashed` notes can be restored
+with `joplin_restore_note`. For a permanently `deleted` note only the ID
+remains; `joplin_list_note_revisions` may still find its saved versions.
+
+### Locked notes
+
+When a note is locked in Joplin, its body and attachment list are not
+available: reading or editing them returns `NOTE_LOCKED`. The title, tags,
+notebook, and trash state can still be changed. `joplin_get_notes` lists such
+IDs under `locked`.
+
+### Images and recognized text
+
+`joplin_read_image` returns images up to 3.75 MB. `joplin_read_resource`
+returns the file itself. Joplin Desktop can recognize text in images and PDF
+files when that option is enabled there; `include_ocr_text` in
+`joplin_get_resource` returns the result, which also reaches a headless Joplin
+through sync.
 
 `joplin_create_note` accepts either an existing `parent_id` or a
 `notebook_title`. With `notebook_title`, the tool reuses one normalized root

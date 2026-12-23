@@ -6,6 +6,50 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-23
+
+MCP covers more of the Joplin 3.7 Data API and the reading and editing
+features of Joplin's built-in MCP server.
+
+### Added
+
+- Long notes can be read in parts: `joplin_get_note` returns an outline, one
+  section, or a range of characters, and `joplin_get_notes` reads up to 20
+  notes in one call.
+- `joplin_search_notes` returns a snippet for every result and names the
+  section that contains the match. Its description covers the to-do, date,
+  attachment and source filters.
+- `joplin_update_note` can append, prepend, or replace one exact passage
+  without sending the whole body, and add or remove single tags.
+- `joplin_list_note_revisions` and `joplin_get_note_revision` read the note
+  history that Joplin saves.
+- `joplin_delete_note_history` permanently deletes the saved versions of a
+  note and keeps its current text. It requires Joplin 3.6 or newer.
+- `joplin_list_note_changes` lists the latest change of each note since a
+  cursor or a point in time, including trashed and permanently deleted notes.
+- `joplin_read_image` shows an image attachment to the assistant, and
+  `joplin_get_resource` can return the text Joplin recognized in an image or
+  PDF.
+- Lists and search return pages, so objects beyond the first 100 are
+  reachable. Note lists can be sorted, for example by the latest change;
+  notebooks and tags can be found by title, and notebooks can report their
+  note counts.
+- Notes and notebooks report whether they are published or shared, and a
+  conflict note names its original.
+
+### Changed
+
+- Tags created through `joplin_create_note` and `joplin_update_note` keep the
+  case they were given, as Joplin 3.7 does. An existing tag with exactly the
+  given title is preferred; otherwise tags still match regardless of case.
+- A note locked in Joplin returns `NOTE_LOCKED` instead of an authentication
+  error, and its title, tags, notebook and trash state remain editable.
+- Markdown sync keeps a note locked in Joplin as it was last synchronized
+  instead of reporting it as deleted.
+- Live tests run against Joplin Desktop 3.7.27, and the Terminal acceptance
+  test covers the MCP note operations. `make check` and `make ci` also check
+  formatting.
+
 ## [2.1.0] - 2026-11-29
 
 Hosted ChatGPT now connects to `/oauth/mcp` next to Claude through the same
