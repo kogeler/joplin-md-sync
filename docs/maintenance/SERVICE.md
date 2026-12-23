@@ -67,7 +67,7 @@ a bare Python container is insufficient for the complete acceptance suite.
 The exact behavioral coverage is indexed by the evidence links in the
 [service contract](../contracts/SERVICE.md). Protocol changes also require the
 regular integration suite and `make test-live`. That target provisions its own
-checksum-verified Joplin Desktop 3.6.15 binary and temporary profile on Linux
+checksum-verified Joplin Desktop 3.7.27 binary and temporary profile on Linux
 AMD64; it never uses the operator's running Joplin instance.
 
 `make test-service-live` builds an isolated Python/Node container and invokes
@@ -78,7 +78,8 @@ non-AWS region, prompt-based sender setup, optional credential-file receiver
 setup, note upload/download, and wrong-key rejection even when Joplin
 exits zero. It does not use an external S3 provider account, production notes,
 or a systemd user manager. It also starts the real Terminal through the
-supervisor, checks Data API readiness and verifies clean termination. CI runs
+supervisor, runs the MCP note, tag, history and change operations against its
+Data API and verifies clean termination. CI runs
 this target in the live acceptance job; installer unit tests separately cover
 lifecycle policy.
 The process suite also runs the complete piped Python entry point against

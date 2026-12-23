@@ -22,6 +22,8 @@ api.py          Joplin Data API client (urllib): pagination, GET retries,
                 ambiguous-write surfacing, token redaction, port discovery
 mcp_service.py  validated note/notebook/tag/resource operations, relationship
                 traversal, base64 limits, bounded Joplin availability waits
+note_text.py    note sections, search snippets and partial body edits
+revisions.py    note versions rebuilt from Joplin's stored patches
 mcp_server.py   combined HTTP listener and shared MCP JSON-RPC dispatcher
 http_app.py     single-listener legacy/OAuth ASGI routing and framing checks
 legacy_asgi.py  ASGI I/O adapter over the same legacy HTTP processing

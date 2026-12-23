@@ -45,6 +45,11 @@ EXPECTED_MCP_TOOLS = {
     "joplin_list_notebook_notes",
     "joplin_list_notes",
     "joplin_get_note",
+    "joplin_get_notes",
+    "joplin_list_note_changes",
+    "joplin_list_note_revisions",
+    "joplin_get_note_revision",
+    "joplin_delete_note_history",
     "joplin_create_note",
     "joplin_update_note",
     "joplin_delete_note",
@@ -61,6 +66,7 @@ EXPECTED_MCP_TOOLS = {
     "joplin_list_resources",
     "joplin_get_resource",
     "joplin_read_resource",
+    "joplin_read_image",
     "joplin_create_resource",
     "joplin_update_resource",
     "joplin_delete_resource",
@@ -210,7 +216,7 @@ class McpHttpTest(WorkspaceTestCase):
         self.assertFalse(created["isError"])
         created_note = created["structuredContent"]["note"]
         note_id = created_note["id"]
-        self.assertEqual(created_note["metadata"]["tags"], ["automation", "homelab"])
+        self.assertEqual(created_note["metadata"]["tags"], ["Automation", "homelab"])
         self.assertEqual(created_note["metadata"]["author"], "Agent")
 
         updated = self.call_tool(
@@ -241,6 +247,329 @@ class McpHttpTest(WorkspaceTestCase):
         restored = self.call_tool(7, "joplin_restore_note", {"note_id": note_id})
         self.assertFalse(restored["structuredContent"]["already_active"])
         self.assertEqual(self.server.store.notes[note_id]["deleted_time"], 0)
+
+    def _ok(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        result = self.call_tool(1, name, arguments)
+        self.assertFalse(result["isError"], result)
+        return result["structuredContent"]
+
+    def _error(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        result = self.call_tool(1, name, arguments)
+        self.assertTrue(result["isError"], result)
+        return result["structuredContent"]["error"]
+
+    def test_lists_page_through_every_object_and_filter_titles(self) -> None:
+        store = self.server.store
+        folder = store.add_folder("Paged")
+        notes = [store.add_note(f"n{i}", "", folder) for i in range(5)]
+        tags = [store.add_tag(f"paged-{i}") for i in range(3)]
+        resources = [store.add_resource(b"x", filename=f"{i}.bin") for i in range(3)]
+        links = " ".join(f":/{item}" for item in resources)
+        linked = store.add_note("linked", links, store.add_folder("Links"))
+        for note in notes:
+            store.tag_note(tags[0], note)
+            store.notes[note]["body"] = f"[r](:/{resources[0]})"
+
+        def collect(name: str, key: str, arguments: dict[str, Any]) -> list[str]:
+            found: list[str] = []
+            page = 1
+            while True:
+                result = self._ok(name, {**arguments, "limit": 2, "page": page})
+                self.assertEqual(result["page"], page)
+                found += [item["id"] for item in result[key]]
+                if not result["has_more"]:
+                    return found
+                page += 1
+
+        for name, key, arguments, expected in (
+            ("joplin_list_notebooks", "notebooks", {}, set(store.folders)),
+            ("joplin_list_notes", "notes", {}, set(store.notes)),
+            ("joplin_list_notebook_notes", "notes", {"notebook_id": folder}, set(notes)),
+            ("joplin_list_tags", "tags", {}, set(store.tags)),
+            ("joplin_list_tags", "tags", {"title": "PAGED-*"}, set(tags)),
+            ("joplin_list_tag_notes", "notes", {"tag_id": tags[0]}, set(notes)),
+            ("joplin_list_resources", "resources", {}, set(store.resources)),
+            ("joplin_list_note_resources", "resources", {"note_id": linked}, set(resources)),
+            (
+                "joplin_list_resource_notes",
+                "notes",
+                {"resource_id": resources[0]},
+                {*notes, linked},
+            ),
+            ("joplin_search_notes", "notes", {"query": "[r]"}, set(notes)),
+        ):
+            with self.subTest(tool=name, arguments=arguments):
+                found = collect(name, key, arguments)
+                self.assertEqual(len(found), len(expected))
+                self.assertEqual(set(found), expected)
+
+        recent = self._ok(
+            "joplin_list_notes", {"order_by": "updated_time", "order_dir": "desc", "limit": 1}
+        )
+        self.assertEqual(recent["notes"][0]["id"], linked)
+
+        store.folders[store.add_folder("Pagoda")]["deleted_time"] = 1
+        matches = self._ok("joplin_list_notebooks", {"title": "pag*", "include_note_counts": True})
+        self.assertEqual(
+            [(item["id"], item["note_count"]) for item in matches["notebooks"]], [(folder, 5)]
+        )
+        trashed = self._ok("joplin_list_notebooks", {"title": "pag*", "include_deleted": True})
+        self.assertEqual(trashed["count"], 2)
+        for arguments in ({"page": 0}, {"order_by": "body"}, {"order_dir": "up"}):
+            self.assertEqual(
+                self._error("joplin_list_notes", arguments)["code"], "INVALID_ARGUMENT"
+            )
+
+    def test_note_outline_sections_and_batch_reads(self) -> None:
+        store = self.server.store
+        body = "intro\n\n# One\nfirst\n## Deep\nneedle here\n# Two\nsecond\n"
+        note = store.add_note("Long", body, self.folder_work)
+
+        outline = self._ok("joplin_get_note", {"note_id": note, "outline": True})["note"]
+        self.assertNotIn("body", outline)
+        self.assertEqual([item["path"] for item in outline["outline"]], ["0", "1", "1.1", "2"])
+        self.assertEqual(outline["body_chars"], len(body))
+
+        hit = self._ok("joplin_search_notes", {"query": "needle"})["notes"][0]
+        self.assertNotIn("body", hit)
+        self.assertIn("needle here", hit["snippet"])
+        self.assertEqual((hit["section"], hit["section_heading"]), ("1.1", "Deep"))
+        section = self._ok("joplin_get_note", {"note_id": note, "section": hit["section"]})["note"]
+        self.assertEqual(section["body"], "## Deep\nneedle here\n")
+        self.assertFalse(section["body_range"]["has_more"])
+
+        window = self._ok("joplin_get_note", {"note_id": note, "offset": 7, "max_chars": 5})
+        self.assertEqual(window["note"]["body"], "# One")
+        self.assertTrue(window["note"]["body_range"]["has_more"])
+        self.assertEqual(
+            self._error("joplin_get_note", {"note_id": note, "section": "9"})["code"],
+            "SECTION_NOT_FOUND",
+        )
+        self.assertEqual(
+            self._error("joplin_get_note", {"note_id": note, "outline": True, "section": "1"})[
+                "code"
+            ],
+            "INVALID_ARGUMENT",
+        )
+
+        short = store.add_note("Short", "tiny", self.folder_work)
+        batch = self._ok(
+            "joplin_get_notes", {"note_ids": [note, short, "missing", note], "max_chars": 24}
+        )
+        self.assertEqual([item["body"] for item in batch["notes"]], [body[:20], "tiny"])
+        self.assertEqual([item["body_range"]["has_more"] for item in batch["notes"]], [True, False])
+        self.assertEqual(batch["notes"][0]["notebook_title"], "Work")
+        self.assertEqual(batch["not_found"], ["missing"])
+        for note_ids in ([], [str(index) for index in range(21)]):
+            self.assertEqual(
+                self._error("joplin_get_notes", {"note_ids": note_ids})["code"], "INVALID_ARGUMENT"
+            )
+
+    def test_partial_note_edits_keep_the_rest_of_the_note(self) -> None:
+        store = self.server.store
+        note = store.add_note("Edit", "a\nb\nb", self.folder_work)
+        store.tag_note(store.add_tag("keep"), note)
+        store.tag_note(store.add_tag("drop"), note)
+        edited = self._ok(
+            "joplin_update_note",
+            {
+                "note_id": note,
+                "prepend": "top",
+                "append": "end",
+                "replace_text": {"find": "a", "replace": "A"},
+                "add_tags": ["New"],
+                "remove_tags": ["drop"],
+            },
+        )["note"]
+        self.assertEqual(edited["body"], "top\nA\nb\nb\nend")
+        self.assertEqual(edited["metadata"]["tags"], ["New", "keep"])
+        for arguments, code in (
+            ({"replace_text": {"find": "b", "replace": ""}}, "TEXT_AMBIGUOUS"),
+            ({"replace_text": {"find": "zzz", "replace": ""}, "title": "X"}, "TEXT_NOT_FOUND"),
+            ({"append": "x", "body": "y"}, "INVALID_ARGUMENT"),
+            ({"tags": [], "add_tags": ["x"]}, "INVALID_ARGUMENT"),
+            ({"add_tags": ["x"], "remove_tags": ["x"]}, "INVALID_ARGUMENT"),
+        ):
+            with self.subTest(arguments=arguments):
+                error = self._error("joplin_update_note", {"note_id": note, **arguments})
+                self.assertEqual(error["code"], code)
+        self.assertEqual(store.notes[note]["body"], "top\nA\nb\nb\nend")
+        self.assertEqual(store.notes[note]["title"], "Edit")
+
+    def test_tags_keep_their_case_and_match_without_it(self) -> None:
+        store = self.server.store
+        project = store.add_tag("Project")
+        lower, upper = store.add_tag("проект"), store.add_tag("Проект")
+        note = store.add_note("Tagged", "", self.folder_work)
+        self._ok("joplin_update_note", {"note_id": note, "tags": ["проект", "Проект"]})
+        self.assertLessEqual({(lower, note), (upper, note)}, store.note_tags)
+        self._ok("joplin_update_note", {"note_id": note, "remove_tags": ["проект"]})
+        self.assertEqual({tag for tag, _ in store.note_tags if _ == note}, {upper})
+        found = self._ok("joplin_list_tags", {"title": "ПРО*"})
+        self.assertEqual({item["id"] for item in found["tags"]}, {lower, upper})
+        self.assertEqual(self._ok("joplin_list_tags", {"title": "pro_ect"})["count"], 0)
+        tagged = self._ok(
+            "joplin_update_note", {"note_id": note, "tags": ["project", "Проект", "Fresh", "FRESH"]}
+        )["note"]
+        self.assertEqual(tagged["metadata"]["tags"], ["Fresh", "Project", "Проект"])
+        self.assertIn((project, note), store.note_tags)
+        self.assertIn((upper, note), store.note_tags)
+        self.assertNotIn((lower, note), store.note_tags)
+        kept = self._ok("joplin_update_note", {"note_id": note, "tags": ["PROJECT"]})["note"]
+        self.assertEqual(kept["metadata"]["tags"], ["Project"])
+
+    def test_note_changes_page_and_tell_trash_from_deletion(self) -> None:
+        store = self.server.store
+        trashed = store.add_note("Trashed", "", self.folder_work, deleted_time=5)
+        rows = [(1, "old")] * 100 + [(1, self.note_k8s), (2, trashed), (3, "gone")]
+        store.events = [
+            {"id": index, "item_type": 1, "type": kind, "item_id": note, "created_time": index}
+            for index, (kind, note) in enumerate(rows, 1)
+        ]
+        first = self._ok("joplin_list_note_changes", {})
+        self.assertEqual((first["count"], first["cursor"], first["has_more"]), (100, "100", True))
+        rest = self._ok("joplin_list_note_changes", {"cursor": first["cursor"]})
+        self.assertEqual(
+            [(item["note_id"], item["change"]) for item in rest["changes"]],
+            [(self.note_k8s, "created"), (trashed, "trashed"), ("gone", "deleted")],
+        )
+        self.assertEqual(rest["changes"][1]["title"], "Trashed")
+        self.assertFalse(rest["has_more"])
+        # "since" skips whole pages of older changes in one call.
+        recent = self._ok("joplin_list_note_changes", {"since": 103})
+        self.assertEqual([item["note_id"] for item in recent["changes"]], ["gone"])
+        self.assertEqual(
+            self._ok("joplin_list_note_changes", {"cursor": recent["cursor"]})["changes"], []
+        )
+        self.assertEqual(
+            self._error("joplin_list_note_changes", {"cursor": "x"})["code"], "INVALID_ARGUMENT"
+        )
+
+    def test_note_history_lists_and_rebuilds_versions(self) -> None:
+        def insert(text: str) -> str:
+            return json.dumps(
+                [{"diffs": [[1, text]], "start1": 0, "start2": 0, "length1": 0, "length2": 1}]
+            )
+
+        note = self.note_k8s
+        for index, (revision, parent) in enumerate((("r1", ""), ("r2", "r1"), ("r3", "gone"))):
+            self.server.store.revisions[revision] = {
+                "id": revision,
+                "parent_id": parent,
+                "item_type": 1,
+                "item_id": note,
+                "item_updated_time": 1000 + index,
+                "title_diff": insert(revision) if index == 0 else "[]",
+                "body_diff": insert(f"{revision} "),
+                "metadata_diff": json.dumps({"new": {"author": revision}, "deleted": []}),
+            }
+        listed = self._ok("joplin_list_note_revisions", {"note_id": note, "limit": 2})
+        self.assertEqual([item["id"] for item in listed["revisions"]], ["r3", "r2"])
+        self.assertTrue(listed["has_more"])
+        self.assertEqual(
+            self._ok("joplin_list_note_revisions", {"note_id": self.folder_work})["count"], 0
+        )
+        version = self._ok("joplin_get_note_revision", {"revision_id": "r2"})["revision"]
+        self.assertEqual((version["title"], version["body"]), ("r1", "r2 r1 "))
+        self.assertEqual(version["metadata"], {"author": "r2"})
+        for revision, code in (("r3", "REVISION_UNREADABLE"), ("none", "REVISION_NOT_FOUND")):
+            error = self._error("joplin_get_note_revision", {"revision_id": revision})
+            self.assertEqual((error["code"], error["retryable"]), (code, False))
+
+    def test_history_deletion_is_permanent_and_never_touches_the_note(self) -> None:
+        store = self.server.store
+        for revision, note in (("a", self.note_k8s), ("b", self.note_k8s), ("c", "gone")):
+            store.revisions[revision] = {"id": revision, "item_type": 1, "item_id": note}
+        before = dict(store.notes[self.note_k8s])
+
+        store.ignores_note_links = True
+        error = self._error("joplin_delete_note_history", {"note_id": self.note_k8s})
+        self.assertEqual(error["code"], "JOPLIN_VERSION_UNSUPPORTED")
+        self.assertEqual((store.notes[self.note_k8s], len(store.revisions)), (before, 3))
+
+        store.ignores_note_links = False
+        result = self._ok("joplin_delete_note_history", {"note_id": self.note_k8s})
+        self.assertEqual((result["deleted_revisions"], result["permanent"]), (2, True))
+        self.assertEqual((store.notes[self.note_k8s], set(store.revisions)), (before, {"c"}))
+        self.assertEqual(
+            self._ok("joplin_delete_note_history", {"note_id": "gone"})["deleted_revisions"], 1
+        )
+        self.assertEqual(
+            self._error("joplin_delete_note_history", {"note_id": "gone"})["code"],
+            "NOTE_NOT_FOUND",
+        )
+
+    def test_concurrent_appends_do_not_lose_text(self) -> None:
+        note = self.server.store.add_note("Log", "", self.folder_work)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(
+                pool.map(
+                    lambda index: self.call_tool(
+                        index, "joplin_update_note", {"note_id": note, "append": f"line {index}"}
+                    ),
+                    range(4),
+                )
+            )
+        self.assertFalse(any(result["isError"] for result in results), results)
+        self.assertEqual(
+            sorted(self.server.store.notes[note]["body"].splitlines()),
+            [f"line {index}" for index in range(4)],
+        )
+
+    def test_locked_note_is_reported_without_blocking_its_metadata(self) -> None:
+        store = self.server.store
+        note = store.add_note("Secret", "ciphertext", self.folder_work)
+        store.notes[note]["is_locked"] = 1
+        error = self._error("joplin_get_note", {"note_id": note})
+        self.assertEqual((error["code"], error["retryable"]), ("NOTE_LOCKED", False))
+        store.locked_placeholder = True
+        self.assertEqual(self._error("joplin_get_note", {"note_id": note})["code"], "NOTE_LOCKED")
+        store.locked_placeholder = False
+        self.assertEqual(
+            self._error("joplin_update_note", {"note_id": note, "append": "x"})["code"],
+            "NOTE_LOCKED",
+        )
+        batch = self._ok("joplin_get_notes", {"note_ids": [note, self.note_k8s]})
+        self.assertEqual((batch["locked"], batch["count"]), ([note], 1))
+        renamed = self._ok("joplin_update_note", {"note_id": note, "title": "Renamed"})["note"]
+        self.assertEqual((renamed["title"], renamed["body"]), ("Renamed", ""))
+        self.assertEqual(renamed["metadata"]["is_locked"], 1)
+        self.assertTrue(self._ok("joplin_delete_note", {"note_id": note})["trashed"])
+        self.assertEqual(store.notes[note]["body"], "ciphertext")
+
+    def test_images_are_viewable_and_ocr_text_is_readable(self) -> None:
+        store = self.server.store
+        png = b"\x89PNG\r\n\x1a\nimage"
+        image = store.add_resource(png, mime="application/octet-stream", filename="scan")
+        store.resources[image]["ocr_text"] = "recognized text"
+        result = self.call_tool(1, "joplin_read_image", {"resource_id": image})
+        self.assertFalse(result["isError"], result)
+        text, block = result["content"]
+        self.assertEqual((block["type"], block["mimeType"]), ("image", "image/png"))
+        self.assertEqual(base64.b64decode(block["data"]), png)
+        self.assertNotIn(block["data"], text["text"])
+        self.assertEqual(result["structuredContent"]["resource"]["id"], image)
+
+        self.assertNotIn("ocr", self._ok("joplin_get_resource", {"resource_id": image}))
+        ocr = self._ok(
+            "joplin_get_resource", {"resource_id": image, "include_ocr_text": True, "max_chars": 10}
+        )["ocr"]
+        self.assertEqual((ocr["text"], ocr["has_more"]), ("recognized", True))
+        self.assertEqual(
+            self._error("joplin_get_resource", {"resource_id": image, "offset": 1})["code"],
+            "INVALID_ARGUMENT",
+        )
+
+        text_file = store.add_resource(b"plain", mime="image/png", filename="fake.png")
+        self.assertEqual(
+            self._error("joplin_read_image", {"resource_id": text_file})["code"],
+            "UNSUPPORTED_IMAGE",
+        )
+        with mock.patch("joplin_md_sync.mcp_service._MAX_IMAGE_BYTES", 4):
+            self.assertEqual(
+                self._error("joplin_read_image", {"resource_id": image})["code"],
+                "RESOURCE_TOO_LARGE",
+            )
 
     def test_notebook_crud_nesting_notes_trash_and_restore(self) -> None:
         created = self.call_tool(
@@ -492,12 +821,12 @@ class McpHttpTest(WorkspaceTestCase):
         listed = self.call_tool(2, "joplin_list_tags", {})["structuredContent"]["tags"]
         self.assertTrue(any(item["id"] == tag_id for item in listed))
         read = self.call_tool(3, "joplin_get_tag", {"tag_id": tag_id})["structuredContent"]["tag"]
-        self.assertEqual(read["title"], "mcp tag")
+        self.assertEqual(read["title"], "MCP Tag")
 
         renamed = self.call_tool(
             4, "joplin_update_tag", {"tag_id": tag_id, "title": "Renamed MCP Tag"}
         )["structuredContent"]["tag"]
-        self.assertEqual(renamed["title"], "renamed mcp tag")
+        self.assertEqual(renamed["title"], "Renamed MCP Tag")
 
         attached = self.call_tool(
             5,

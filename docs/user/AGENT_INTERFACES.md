@@ -63,10 +63,11 @@ replayed after an ambiguous timeout.
 Use MCP for structured discovery and narrow operations:
 
 - list and search notes;
-- read or update exact notes;
+- read or update exact notes, or only a section or passage of them;
+- read earlier versions of a note and see what changed or was deleted;
 - create, rename, move, trash, and restore notes or notebooks;
 - manage tags and tag relationships; and
-- read, upload, replace, or traverse attachments.
+- view, read, upload, replace, or traverse attachments.
 
 [Configure an MCP client](MCP_API.md)
 

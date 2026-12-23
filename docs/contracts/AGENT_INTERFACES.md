@@ -59,6 +59,17 @@ non-retryable `*_ALREADY_EXISTS` error with every existing ID and the matching
 update tool rather than create or silently reuse a duplicate. Create preflight
 and mutation MUST be serialized within one bridge process.
 
+Every list and search MUST let a client reach all matching objects through
+pages of at most 100 items. A partial body edit MUST either apply exactly as
+requested or leave the note unchanged, and concurrent partial edits within one
+bridge process MUST NOT lose each other's text. An exact tag title MUST win;
+otherwise titles MUST match without regard to case, and a new tag MUST keep the
+given case. A note version that cannot be rebuilt exactly MUST return an error. Deleting note
+history MUST be declared destructive, MUST keep the note itself, and MUST be
+refused on a Joplin version whose API would delete the note instead.
+Content that Joplin locks MUST return the non-retryable `NOTE_LOCKED` error
+rather than an authentication failure.
+
 **Evidence:**
 
 - [`test_note_crud_metadata_tags_and_search`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_note_crud_metadata_tags_and_search`
@@ -70,6 +81,18 @@ and mutation MUST be serialized within one bridge process.
 - [`test_notebook_title_resolves_only_one_root_destination`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_notebook_title_resolves_only_one_root_destination`
 - [`test_concurrent_note_create_allows_exactly_one_object`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_concurrent_note_create_allows_exactly_one_object`
 - [`test_create_rejects_matching_trashed_note_and_notebook`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_create_rejects_matching_trashed_note_and_notebook`
+- [`test_lists_page_through_every_object_and_filter_titles`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_lists_page_through_every_object_and_filter_titles`
+- [`test_note_outline_sections_and_batch_reads`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_note_outline_sections_and_batch_reads`
+- [`test_partial_note_edits_keep_the_rest_of_the_note`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_partial_note_edits_keep_the_rest_of_the_note`
+- [`test_concurrent_appends_do_not_lose_text`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_concurrent_appends_do_not_lose_text`
+- [`test_tags_keep_their_case_and_match_without_it`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_tags_keep_their_case_and_match_without_it`
+- [`test_history_deletion_is_permanent_and_never_touches_the_note`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_history_deletion_is_permanent_and_never_touches_the_note`
+- [`test_note_changes_page_and_tell_trash_from_deletion`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_note_changes_page_and_tell_trash_from_deletion`
+- [`test_every_version_matches_the_text_joplin_saved`](../../tests/unit/test_revisions.py) - `tests/unit/test_revisions.py::test_every_version_matches_the_text_joplin_saved`
+- [`test_broken_history_is_an_error_instead_of_wrong_text`](../../tests/unit/test_revisions.py) - `tests/unit/test_revisions.py::test_broken_history_is_an_error_instead_of_wrong_text`
+- [`test_locked_note_is_reported_without_blocking_its_metadata`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_locked_note_is_reported_without_blocking_its_metadata`
+- [`test_images_are_viewable_and_ocr_text_is_readable`](../../tests/integration/test_mcp_server.py) - `tests/integration/test_mcp_server.py::McpHttpTest::test_images_are_viewable_and_ocr_text_is_readable`
+- [`test_03_paging_sections_partial_edits_and_images`](../../tests_live/test_mcp_live.py) - `tests_live/test_mcp_live.py::LiveMcpTest::test_03_paging_sections_partial_edits_and_images`
 - [`test_02_explicit_creates_reject_existing_natural_identities`](../../tests_live/test_mcp_live.py) - `tests_live/test_mcp_live.py::LiveMcpTest::test_02_explicit_creates_reject_existing_natural_identities`
 
 ### `AIF-004` - Invalid operations fail before side effects

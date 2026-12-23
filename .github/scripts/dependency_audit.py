@@ -117,9 +117,7 @@ def _allowed_findings(config: object) -> frozenset[Finding]:
             raise AuditError("exception entry has an invalid shape")
         for vulnerability_id in vulnerabilities:
             if not isinstance(vulnerability_id, str) or not vulnerability_id:
-                raise AuditError(
-                    "exception vulnerability ID must be a non-empty string"
-                )
+                raise AuditError("exception vulnerability ID must be a non-empty string")
             finding = (_normalize_package(package), version, vulnerability_id)
             if finding in allowed:
                 raise AuditError(f"duplicate exception for {_format_finding(finding)}")
@@ -191,9 +189,7 @@ def _base_file(root: Path, ref: str, name: str) -> bytes | None:
     return result.stdout if result.returncode == 0 else None
 
 
-def _live_reports(
-    root: Path, uv: str, base_ref: str | None
-) -> tuple[object, object | None]:
+def _live_reports(root: Path, uv: str, base_ref: str | None) -> tuple[object, object | None]:
     """Audit the proposed lock and, when available, its base lock."""
     with tempfile.TemporaryDirectory(prefix="dependency-audit-") as temporary:
         workspace = Path(temporary)
@@ -217,9 +213,7 @@ def _live_reports(
             data = _base_file(root, base_ref, name)
             if data is None:
                 # A base that predates the uv lock has no comparable graph.
-                print(
-                    f"Base {base_ref} has no {name}; auditing strictly", file=sys.stderr
-                )
+                print(f"Base {base_ref} has no {name}; auditing strictly", file=sys.stderr)
                 return report, None
             (base / name).write_bytes(data)
         exported = base / "export"
@@ -289,9 +283,7 @@ def _run(args: argparse.Namespace) -> None:
     introduced = sorted(unexpected - inherited)
 
     for finding in sorted(inherited):
-        _warn(
-            f"known vulnerability inherited from the base: {_format_finding(finding)}"
-        )
+        _warn(f"known vulnerability inherited from the base: {_format_finding(finding)}")
     for finding in sorted(allowed - actual):
         _warn(f"stale vulnerability exception: {_format_finding(finding)}")
     if introduced:

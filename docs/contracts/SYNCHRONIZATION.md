@@ -42,10 +42,14 @@ files, internal state, and Joplin unchanged.
 **Contract:** Local and remote deletions MUST be reported but not propagated by
 default. With `--propagate-deletes`, a local deletion MAY move a Joplin note to
 trash and a remote deletion MAY move the local file to quarantine. Sync MUST
-never request permanent note deletion. Delete-versus-edit MUST conflict.
+never request permanent note deletion. Delete-versus-edit MUST conflict. A note
+that Joplin keeps locked MUST be treated as unchanged since the last
+synchronization, never as deleted, and its content MUST NOT be overwritten on
+either side.
 
 **Evidence:**
 
+- [`test_locked_note_is_neither_deleted_nor_overwritten`](../../tests/integration/test_push_pull.py) - `tests/integration/test_push_pull.py::LockedNoteTest::test_locked_note_is_neither_deleted_nor_overwritten`
 - [`test_local_delete_reported_not_propagated`](../../tests/integration/test_push_pull.py) - `tests/integration/test_push_pull.py::PushTest::test_local_delete_reported_not_propagated`
 - [`test_local_delete_propagated_to_trash`](../../tests/integration/test_push_pull.py) - `tests/integration/test_push_pull.py::PushTest::test_local_delete_propagated_to_trash`
 - [`test_remote_delete_reported_then_quarantined`](../../tests/integration/test_push_pull.py) - `tests/integration/test_push_pull.py::PullChangesTest::test_remote_delete_reported_then_quarantined`

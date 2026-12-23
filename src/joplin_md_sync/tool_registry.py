@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Literal
 
-from joplin_md_sync.mcp_service import JoplinMcpService, ToolServiceError
+from joplin_md_sync.mcp_service import DEFAULT_BATCH_CHARS, JoplinMcpService, ToolServiceError
 from joplin_md_sync.tool_schema import mutable_json, validate_schema_definition
 
 JsonObject = dict[str, Any]
@@ -113,10 +113,47 @@ _NOTEBOOK_ID = {"type": "string", "minLength": 1, "description": "Joplin noteboo
 _TAG_ID = {"type": "string", "minLength": 1, "description": "Joplin tag ID."}
 _RESOURCE_ID = {"type": "string", "minLength": 1, "description": "Joplin resource ID."}
 _LIMIT = {"type": "integer", "minimum": 1, "maximum": 100, "default": 100}
+_PAGE = {
+    "type": "integer",
+    "minimum": 1,
+    "default": 1,
+    "description": "Result page; request the next one while has_more is true.",
+}
+_PAGING = {"limit": _LIMIT, "page": _PAGE}
+_NOTE_LISTING: JsonObject = {
+    **_PAGING,
+    "order_by": {
+        "type": "string",
+        "enum": ["id", "title", "created_time", "updated_time"],
+        "default": "id",
+        "description": "Use updated_time with order_dir desc for recently changed notes.",
+    },
+    "order_dir": {"type": "string", "enum": ["asc", "desc"], "default": "asc"},
+    "include_deleted": {"type": "boolean", "default": False},
+    "include_conflicts": {"type": "boolean", "default": False},
+}
+_TITLE_FILTER = {
+    "type": "string",
+    "minLength": 1,
+    "description": "Return only this title, ignoring case; * is a wildcard, e.g. project*.",
+}
+_OFFSET = {
+    "type": "integer",
+    "minimum": 0,
+    "default": 0,
+    "description": "Character offset to start at.",
+}
+_MAX_CHARS = {
+    "type": "integer",
+    "minimum": 1,
+    "description": "Maximum characters to return; everything when omitted.",
+}
 _TAGS = {
     "type": "array",
     "items": {"type": "string"},
-    "description": "Complete replacement tag set; values are normalized by Joplin.",
+    "description": (
+        "Complete replacement tag set. An exact title wins; otherwise case is ignored."
+    ),
 }
 _EDITABLE_PROPERTIES: JsonObject = {
     "title": {"type": "string", "description": "Note title."},
@@ -143,6 +180,38 @@ _EDITABLE_PROPERTIES: JsonObject = {
     "altitude": {"type": "number"},
     "order": {"type": "number"},
     "markup_language": {"type": "integer", "minimum": 0},
+}
+_PARTIAL_EDITS: JsonObject = {
+    "append": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Text to add on a new line at the end of the body.",
+    },
+    "prepend": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Text to add on its own line at the start of the body.",
+    },
+    "replace_text": {
+        "type": "object",
+        "description": "Replace one exact passage; fails unless find occurs exactly once.",
+        "additionalProperties": False,
+        "properties": {
+            "find": {"type": "string", "minLength": 1},
+            "replace": {"type": "string"},
+        },
+        "required": ["find", "replace"],
+    },
+    "add_tags": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Tag titles to attach, created when missing; other tags stay.",
+    },
+    "remove_tags": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": "Tag titles to detach; other tags stay.",
+    },
 }
 _ATTACHMENTS = {
     "type": "array",
@@ -202,7 +271,13 @@ class _ToolRegistryBuilder:
                 "List notebooks and their parent relationships. Use this to obtain parent_id values.",
                 _object_schema(
                     {
-                        "limit": _LIMIT,
+                        **_PAGING,
+                        "title": _TITLE_FILTER,
+                        "include_note_counts": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "Add note_count, the active notes directly inside.",
+                        },
                         "include_deleted": {"type": "boolean", "default": False},
                     }
                 ),
@@ -291,13 +366,7 @@ class _ToolRegistryBuilder:
                 "List notes in a Joplin notebook",
                 "List notes directly contained in one notebook.",
                 _object_schema(
-                    {
-                        "notebook_id": _NOTEBOOK_ID,
-                        "limit": _LIMIT,
-                        "include_deleted": {"type": "boolean", "default": False},
-                        "include_conflicts": {"type": "boolean", "default": False},
-                    },
-                    required=("notebook_id",),
+                    {"notebook_id": _NOTEBOOK_ID, **_NOTE_LISTING}, required=("notebook_id",)
                 ),
                 read_only,
                 self._service.list_notebook_notes,
@@ -306,23 +375,141 @@ class _ToolRegistryBuilder:
                 "joplin_list_notes",
                 "List Joplin notes",
                 "List note IDs and core metadata without loading note bodies.",
-                _object_schema(
-                    {
-                        "limit": _LIMIT,
-                        "include_deleted": {"type": "boolean", "default": False},
-                        "include_conflicts": {"type": "boolean", "default": False},
-                    }
-                ),
+                _object_schema(_NOTE_LISTING),
                 read_only,
                 self._service.list_notes,
             ),
             tool(
                 "joplin_get_note",
                 "Read a Joplin note",
-                "Read Markdown body, tags, notebook, timestamps, todo fields, and source metadata.",
-                _object_schema({"note_id": _NOTE_ID}, required=("note_id",)),
+                (
+                    "Read Markdown body, tags, notebook, timestamps, todo fields, and source "
+                    "metadata. For a long note request the outline first, then one section, or "
+                    "page through the body with offset and max_chars."
+                ),
+                _object_schema(
+                    {
+                        "note_id": _NOTE_ID,
+                        "outline": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": "Return heading paths and sizes instead of the body.",
+                        },
+                        "section": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": (
+                                "Return only this section with its subsections: a path from the "
+                                "outline or search results such as 1.2, or its heading text. "
+                                "Path 0 is the text before the first heading."
+                            ),
+                        },
+                        "offset": _OFFSET,
+                        "max_chars": _MAX_CHARS,
+                    },
+                    required=("note_id",),
+                ),
                 read_only,
-                self._get_note,
+                self._service.get_note,
+            ),
+            tool(
+                "joplin_get_notes",
+                "Read several Joplin notes",
+                (
+                    "Read up to 20 notes in one call, for example search results. The bodies "
+                    "share one character budget; continue a note whose body_range has_more with "
+                    "joplin_get_note. Unknown and locked IDs are listed separately."
+                ),
+                _object_schema(
+                    {
+                        "note_ids": {
+                            "type": "array",
+                            "items": _NOTE_ID,
+                            "description": "From 1 to 20 note IDs.",
+                        },
+                        "max_chars": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "default": DEFAULT_BATCH_CHARS,
+                            "description": "Character budget shared by all bodies.",
+                        },
+                    },
+                    required=("note_ids",),
+                ),
+                read_only,
+                self._service.get_notes,
+            ),
+            tool(
+                "joplin_list_note_changes",
+                "List changes to Joplin notes",
+                (
+                    "List the latest change of each note (created, updated, trashed, or permanently "
+                    "deleted), oldest first, for as long as Joplin keeps its change log (up to 90 days). Pass the returned "
+                    "cursor to continue, or later to see only what changed since. A deleted note "
+                    "has only its ID; its history may still be readable."
+                ),
+                _object_schema(
+                    {
+                        "cursor": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "Cursor from an earlier call; omit to start at the oldest.",
+                        },
+                        "since": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Skip changes before this Unix time in milliseconds.",
+                        },
+                    }
+                ),
+                read_only,
+                self._service.list_note_changes,
+            ),
+            tool(
+                "joplin_list_note_revisions",
+                "List versions of a Joplin note",
+                (
+                    "List the saved versions in the note history, newest first, including those of "
+                    "a deleted note. Joplin saves versions periodically and keeps them for a "
+                    "limited time, so recent edits may not be listed yet."
+                ),
+                _object_schema({"note_id": _NOTE_ID, **_PAGING}, required=("note_id",)),
+                read_only,
+                self._service.list_note_revisions,
+            ),
+            tool(
+                "joplin_get_note_revision",
+                "Read a version of a Joplin note",
+                (
+                    "Read the title, body, and metadata a note had in one saved version. To "
+                    "restore it, write the text back with joplin_update_note."
+                ),
+                _object_schema(
+                    {
+                        "revision_id": {
+                            "type": "string",
+                            "minLength": 1,
+                            "description": "Revision ID from joplin_list_note_revisions.",
+                        },
+                        "offset": _OFFSET,
+                        "max_chars": _MAX_CHARS,
+                    },
+                    required=("revision_id",),
+                ),
+                read_only,
+                self._service.get_note_revision,
+            ),
+            tool(
+                "joplin_delete_note_history",
+                "Delete the history of a Joplin note",
+                (
+                    "Permanently delete every saved version of a note, for example to remove a "
+                    "leaked secret; this cannot be undone. The current text stays, so remove the "
+                    "secret from it first. Use only when the user explicitly asks for it."
+                ),
+                _object_schema({"note_id": _NOTE_ID}, required=("note_id",)),
+                permanent_destructive,
+                self._delete_note_history,
             ),
             tool(
                 "joplin_create_note",
@@ -353,9 +540,15 @@ class _ToolRegistryBuilder:
             tool(
                 "joplin_update_note",
                 "Update a Joplin note",
-                "Update only supplied content or metadata fields; tags replace the complete tag set.",
+                (
+                    "Update only supplied content or metadata fields. Prefer append, prepend, or "
+                    "replace_text to sending a whole body for a small change; they combine with "
+                    "each other but not with body. tags replaces the complete tag set, while "
+                    "add_tags and remove_tags change single tags."
+                ),
                 _object_schema(
-                    {"note_id": _NOTE_ID, **_EDITABLE_PROPERTIES}, required=("note_id",)
+                    {"note_id": _NOTE_ID, **_EDITABLE_PROPERTIES, **_PARTIAL_EDITS},
+                    required=("note_id",),
                 ),
                 write,
                 self._service.update_note,
@@ -380,7 +573,9 @@ class _ToolRegistryBuilder:
                 "joplin_search_notes",
                 "Search Joplin notes",
                 (
-                    "Search notes by keywords, most relevant first. It matches words, not "
+                    "Search notes by keywords, most relevant first. Each result has a snippet "
+                    "and, when the body matched, the section to read with joplin_get_note. "
+                    "Read several results with joplin_get_notes. It matches words, not "
                     "meaning: use two or three distinctive terms, and before concluding that "
                     "nothing exists retry with synonyms, shortened word stems and the other "
                     "languages the notes may use."
@@ -397,11 +592,14 @@ class _ToolRegistryBuilder:
                                 "a word, never the middle: end a shortened word with * to "
                                 "cover its other forms, e.g. migrat*. Quote an exact phrase, "
                                 "narrow with title:, body:, tag: or notebook:, and exclude "
-                                "with -term. Keep queries short; a whole sentence rarely "
-                                "matches."
+                                "with -term. Filters also work alone: type:todo iscompleted:0, "
+                                "due:day+7, created:20260131, updated:day-7 (on or after; also "
+                                "week-, month-, year-), resource:image/* and sourceurl:. Keep "
+                                "queries short; a whole sentence rarely matches."
                             ),
                         },
                         "limit": {**_LIMIT, "default": 50},
+                        "page": _PAGE,
                     },
                     required=("query",),
                 ),
@@ -412,7 +610,7 @@ class _ToolRegistryBuilder:
                 "joplin_list_tags",
                 "List Joplin tags",
                 "List tag IDs, titles, and timestamps.",
-                _object_schema({"limit": _LIMIT}),
+                _object_schema({**_PAGING, "title": _TITLE_FILTER}),
                 read_only,
                 self._service.list_tags,
             ),
@@ -458,7 +656,7 @@ class _ToolRegistryBuilder:
                 "joplin_list_tag_notes",
                 "List notes with a Joplin tag",
                 "List notes associated with one tag.",
-                _object_schema({"tag_id": _TAG_ID, "limit": _LIMIT}, required=("tag_id",)),
+                _object_schema({"tag_id": _TAG_ID, **_PAGING}, required=("tag_id",)),
                 read_only,
                 self._service.list_tag_notes,
             ),
@@ -488,17 +686,46 @@ class _ToolRegistryBuilder:
                 "joplin_list_resources",
                 "List Joplin resources",
                 "List attachment metadata without downloading binary content.",
-                _object_schema({"limit": _LIMIT}),
+                _object_schema(_PAGING),
                 read_only,
                 self._service.list_resources,
             ),
             tool(
                 "joplin_get_resource",
                 "Read Joplin resource metadata",
-                "Read attachment metadata without downloading binary content.",
+                (
+                    "Read attachment metadata without downloading binary content. Set "
+                    "include_ocr_text to read the text Joplin recognized in an image or PDF."
+                ),
+                _object_schema(
+                    {
+                        "resource_id": _RESOURCE_ID,
+                        "include_ocr_text": {
+                            "type": "boolean",
+                            "default": False,
+                            "description": (
+                                "Add the recognized text. It is empty until Joplin Desktop has "
+                                "processed the file; ocr_status 2 means done."
+                            ),
+                        },
+                        "offset": _OFFSET,
+                        "max_chars": _MAX_CHARS,
+                    },
+                    required=("resource_id",),
+                ),
+                read_only,
+                self._service.get_resource,
+            ),
+            tool(
+                "joplin_read_image",
+                "View a Joplin image",
+                (
+                    "Show a PNG, JPEG, GIF, or WebP attachment as an image so its content can be "
+                    "described. Use joplin_read_resource for the file itself."
+                ),
                 _object_schema({"resource_id": _RESOURCE_ID}, required=("resource_id",)),
                 read_only,
-                self._get_resource,
+                self._read_image,
             ),
             tool(
                 "joplin_read_resource",
@@ -557,7 +784,7 @@ class _ToolRegistryBuilder:
                 "joplin_list_note_resources",
                 "List resources in a Joplin note",
                 "List attachment metadata referenced by one note.",
-                _object_schema({"note_id": _NOTE_ID, "limit": _LIMIT}, required=("note_id",)),
+                _object_schema({"note_id": _NOTE_ID, **_PAGING}, required=("note_id",)),
                 read_only,
                 self._service.list_note_resources,
             ),
@@ -566,7 +793,7 @@ class _ToolRegistryBuilder:
                 "List notes using a Joplin resource",
                 "List notes that reference one attachment.",
                 _object_schema(
-                    {"resource_id": _RESOURCE_ID, "limit": _LIMIT},
+                    {"resource_id": _RESOURCE_ID, **_PAGING},
                     required=("resource_id",),
                 ),
                 read_only,
@@ -596,11 +823,11 @@ class _ToolRegistryBuilder:
     def _restore_notebook(self, arguments: Mapping[str, object]) -> JsonObject:
         return self._single_value(arguments, "notebook_id", self._service.restore_notebook)
 
-    def _get_note(self, arguments: Mapping[str, object]) -> JsonObject:
-        return self._single_value(arguments, "note_id", self._service.get_note)
-
     def _delete_note(self, arguments: Mapping[str, object]) -> JsonObject:
         return self._single_value(arguments, "note_id", self._service.delete_note)
+
+    def _delete_note_history(self, arguments: Mapping[str, object]) -> JsonObject:
+        return self._single_value(arguments, "note_id", self._service.delete_note_history)
 
     def _restore_note(self, arguments: Mapping[str, object]) -> JsonObject:
         return self._single_value(arguments, "note_id", self._service.restore_note)
@@ -614,8 +841,8 @@ class _ToolRegistryBuilder:
     def _delete_tag(self, arguments: Mapping[str, object]) -> JsonObject:
         return self._single_value(arguments, "tag_id", self._service.delete_tag)
 
-    def _get_resource(self, arguments: Mapping[str, object]) -> JsonObject:
-        return self._single_value(arguments, "resource_id", self._service.get_resource)
+    def _read_image(self, arguments: Mapping[str, object]) -> JsonObject:
+        return self._single_value(arguments, "resource_id", self._service.read_image)
 
     def _read_resource(self, arguments: Mapping[str, object]) -> JsonObject:
         return self._single_value(arguments, "resource_id", self._service.read_resource)

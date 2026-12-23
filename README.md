@@ -155,7 +155,7 @@ instead. Stdio opens no MCP port and therefore needs no bearer token for it;
 its Joplin token authenticates only to Joplin:
 
 ```bash
-pipx install "joplin-md-sync==2.1.0"
+pipx install "joplin-md-sync==2.2.0"
 export JOPLIN_TOKEN=...
 joplin-md-sync mcp serve
 ```
@@ -220,8 +220,8 @@ operating a Markdown workspace should also follow
 Python installations require CPython 3.13 or 3.14 on Windows or Linux:
 
 ```bash
-python -m pip install "joplin-md-sync==2.1.0"
-# or: pipx install "joplin-md-sync==2.1.0"
+python -m pip install "joplin-md-sync==2.2.0"
+# or: pipx install "joplin-md-sync==2.2.0"
 ```
 
 Native executables from GitHub Releases include Python and the standard service
@@ -270,7 +270,7 @@ dependency groups from the single hash-verified `uv.lock`. See
 [Development](https://joplin-mcp.romancello.net/maintenance/DEVELOPMENT/) and
 [Dependency maintenance](https://joplin-mcp.romancello.net/maintenance/DEPENDENCIES/).
 On Linux AMD64, `make test-live` provisions a checksum-pinned Joplin Desktop
-3.6.15 binary and isolated temporary profile; it never uses the user's Joplin
+3.7.27 binary and isolated temporary profile; it never uses the user's Joplin
 process or token.
 
 ## Releases and license

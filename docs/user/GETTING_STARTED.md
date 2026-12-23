@@ -36,14 +36,14 @@ for a server without a desktop session, use the
 === "pipx"
 
     ```bash
-    pipx install "joplin-md-sync==2.1.0"
+    pipx install "joplin-md-sync==2.2.0"
     joplin-md-sync version --json
     ```
 
 === "pip"
 
     ```bash
-    python -m pip install "joplin-md-sync==2.1.0"
+    python -m pip install "joplin-md-sync==2.2.0"
     joplin-md-sync version --json
     ```
 

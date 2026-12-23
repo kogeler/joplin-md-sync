@@ -18,13 +18,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-JOPLIN_VERSION = "3.6.15"
+JOPLIN_VERSION = "3.7.27"
 JOPLIN_DEB_URL = (
     "https://github.com/laurent22/joplin/releases/download/"
     f"v{JOPLIN_VERSION}/Joplin-{JOPLIN_VERSION}.deb"
 )
-JOPLIN_DEB_SIZE = 104_324_556
-JOPLIN_DEB_SHA256 = "c9fc77c077f1c81c581324dfdd4cc785307ea3c5b5f19ceecf9ee20fa78ac792"
+JOPLIN_DEB_SIZE = 167_774_980
+JOPLIN_DEB_SHA256 = "10738ea27c45ab2fb5d5ddb9ce7bfbc548f95b735dfa85476f6c3a4bd6419a8b"
 _running: RunningJoplin | None = None
 
 

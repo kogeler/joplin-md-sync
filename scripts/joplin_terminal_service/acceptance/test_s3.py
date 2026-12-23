@@ -25,6 +25,10 @@ from unittest import mock
 from xml.sax.saxutils import escape
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
+from joplin_md_sync.api import JoplinClient
+from joplin_md_sync.mcp_service import JoplinMcpService
+
 from joplin_terminal_installer import (
     cli,
     commands,
@@ -179,6 +183,38 @@ class S3Handler(http.server.BaseHTTPRequestHandler):
 
 
 class RealJoplinS3Tests(unittest.TestCase):
+    def exercise_note_tools(self, base_url: str, token: str) -> None:
+        """Run the adapter's note operations against the real Terminal Data API."""
+        client = JoplinClient(base_url, token)
+        notes = JoplinMcpService(lambda: client)
+        created = notes.create_note({"title": "Terminal", "body": "# A\none", "tags": ["Проект"]})
+        note_id = created["note"]["id"]
+        edited = notes.update_note({"note_id": note_id, "append": "two", "add_tags": ["Mixed"]})
+        self.assertEqual(edited["note"]["body"], "# A\none\ntwo")
+        self.assertEqual(edited["note"]["metadata"]["tags"], ["Mixed", "Проект"])
+        self.assertEqual(notes.list_tags({"title": "ПРОЕКТ"})["count"], 1)
+        section = notes.get_note({"note_id": note_id, "section": "A"})
+        self.assertEqual(section["note"]["body"], "# A\none\ntwo")
+        self.assertEqual(notes.get_notes({"note_ids": [note_id]})["count"], 1)
+        client._request(
+            "POST",
+            "/revisions",
+            payload={
+                "item_type": 1,
+                "item_id": note_id,
+                "item_updated_time": 1,
+                "body_diff": '[{"diffs":[[1,"old"]],"start1":0,"start2":0}]',
+            },
+        )
+        history = notes.list_note_revisions({"note_id": note_id})["revisions"]
+        version = notes.get_note_revision({"revision_id": history[-1]["id"]})
+        self.assertEqual(version["revision"]["body"], "old")
+        self.assertGreaterEqual(notes.delete_note_history(note_id)["deleted_revisions"], 1)
+        self.assertEqual(notes.list_note_revisions({"note_id": note_id})["count"], 0)
+        notes.delete_note(note_id)
+        changes = notes.list_note_changes({})["changes"]
+        self.assertIn((note_id, "trashed"), [(item["note_id"], item["change"]) for item in changes])
+
     def test_install_configure_sync_and_download_with_custom_endpoint(self) -> None:
         with tempfile.TemporaryDirectory(prefix="joplin-s3-acceptance-") as temporary:
             root = Path(temporary)
@@ -316,6 +352,8 @@ class RealJoplinS3Tests(unittest.TestCase):
             )
             try:
                 service.wait_for_api(api_port, timeout=20)
+                token = joplin_cli("config", "api.token").split("=", 1)[1].strip()
+                self.exercise_note_tools(f"http://127.0.0.1:{api_port}", token)
             finally:
                 process.terminate()
                 try:

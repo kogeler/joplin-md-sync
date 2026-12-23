@@ -22,8 +22,6 @@ Joplin's implementation is the reference design
 
 Plan for this project:
 
-- First confirm on a current Joplin Terminal that neither the Data API nor the
-  CLI offers semantic search, so the adapter needs its own index.
 - Index through the Data API: a full pass, then incremental updates from
   `/events` with a stored cursor. Run it in the background with bounded memory
   and CPU, and survive Joplin being offline.

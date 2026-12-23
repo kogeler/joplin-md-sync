@@ -29,6 +29,7 @@ CODE_INVALID_WORKSPACE = "INVALID_WORKSPACE"
 CODE_INVALID_LOCAL_FILE = "INVALID_LOCAL_FILE"
 CODE_API_UNAVAILABLE = "API_UNAVAILABLE"
 CODE_API_AUTH_FAILED = "API_AUTH_FAILED"
+CODE_NOTE_LOCKED = "NOTE_LOCKED"
 CODE_CONCURRENT_MODIFICATION = "CONCURRENT_MODIFICATION"
 CODE_WORKSPACE_LOCKED = "WORKSPACE_LOCKED"
 CODE_RECOVERY_REQUIRED = "RECOVERY_REQUIRED"
@@ -93,6 +94,12 @@ class AuthError(ApiError):
     """The Joplin API rejected the token."""
 
     code = CODE_API_AUTH_FAILED
+
+
+class NoteLockedError(ApiError):
+    """Joplin refuses API access to the content of a note locked by its owner."""
+
+    code = CODE_NOTE_LOCKED
 
 
 class ConcurrentModificationError(JoplinSyncError):

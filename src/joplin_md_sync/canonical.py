@@ -7,7 +7,7 @@ Contract: docs/contracts/WORKSPACE.md.
 * line endings are normalized to ``\\n``;
 * no trailing-whitespace stripping, no Markdown reformatting;
 * no Unicode normalization (NFC/NFD differences are preserved verbatim);
-* tags are lowercased (Joplin normalizes tag titles to lowercase) and
+* tags are lowercased (Joplin 3.7 keeps their case, older versions do not) and
   compared as a sorted, deduplicated set.
 """
 

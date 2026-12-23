@@ -14,6 +14,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import logging
+import re
 import secrets
 import time
 import urllib.error
@@ -22,7 +23,7 @@ import urllib.request
 from collections.abc import Iterator
 from typing import Any
 
-from joplin_md_sync.errors import ApiError, AuthError
+from joplin_md_sync.errors import ApiError, AuthError, NoteLockedError
 
 log = logging.getLogger("joplin_md_sync.api")
 
@@ -31,6 +32,8 @@ DISCOVERY_PORTS = range(41184, 41195)
 PAGE_LIMIT = 100
 PING_RESPONSE = "JoplinClipperServer"
 
+_LOCKED_ERROR = re.compile(r"\blocked (?:note|revision)\b")
+_LOCKED_PLACEHOLDER = "The content of this note is locked"
 _GET_RETRIES = 3
 _BACKOFF_BASE_SECONDS = 0.5
 
@@ -119,6 +122,13 @@ class JoplinClient:
                 return json.loads(body.decode("utf-8"))
             except urllib.error.HTTPError as exc:
                 detail = redact(exc.read().decode("utf-8", "replace")[:500], self._token)
+                if exc.code == 403 and _LOCKED_ERROR.search(detail):
+                    # Joplin answers 403 for locked content too; the token is fine.
+                    raise NoteLockedError(
+                        f"the note is locked in Joplin and its content is not available: "
+                        f"{method} {path}",
+                        status=exc.code,
+                    ) from None
                 if exc.code in (401, 403):
                     raise AuthError(
                         f"Joplin API rejected the request ({exc.code}) for {method} {path}: {detail}",
@@ -184,13 +194,12 @@ class JoplinClient:
     ) -> Iterator[dict[str, Any]]:
         page = 1
         emitted = 0
+        # The page size stays constant because Joplin derives offsets from it.
+        page_limit = PAGE_LIMIT if max_results is None else min(PAGE_LIMIT, max_results)
+        if page_limit <= 0:
+            return
         while True:
             merged = dict(params or {})
-            page_limit = PAGE_LIMIT
-            if max_results is not None:
-                page_limit = min(page_limit, max_results - emitted)
-                if page_limit <= 0:
-                    return
             merged.update({"limit": page_limit, "page": page})
             if order_by is not None:
                 merged.update({"order_by": order_by, "order_dir": order_dir})
@@ -206,6 +215,27 @@ class JoplinClient:
                 return
             page += 1
 
+    def get_page(
+        self,
+        path: str,
+        *,
+        fields: str,
+        limit: int,
+        page: int,
+        params: dict[str, Any] | None = None,
+        order_by: str | None = "id",
+        order_dir: str = "ASC",
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Fetch exactly one result page and whether another one follows."""
+        query: dict[str, Any] = {**(params or {}), "fields": fields, "limit": limit, "page": page}
+        if order_by is not None:
+            query.update({"order_by": order_by, "order_dir": order_dir})
+        data = self._request("GET", path, params=query)
+        if not isinstance(data, dict):
+            return [], False
+        items = [item for item in data.get("items", []) if isinstance(item, dict)]
+        return items, bool(data.get("has_more"))
+
     # --- service --------------------------------------------------------
 
     def ping(self) -> bool:
@@ -215,12 +245,13 @@ class JoplinClient:
     # --- notes ----------------------------------------------------------
 
     _NOTE_LIST_FIELDS = "id,parent_id,title,updated_time"
+    NOTE_SUMMARY_FIELDS = _NOTE_LIST_FIELDS + ",is_conflict,deleted_time"
     _NOTE_FIELDS = "id,parent_id,title,body,updated_time,is_conflict,deleted_time"
     NOTE_METADATA_FIELDS = (
         "id,parent_id,title,body,created_time,updated_time,is_conflict,deleted_time,"
         "author,source_url,is_todo,todo_due,todo_completed,user_created_time,"
         "user_updated_time,markup_language,latitude,longitude,altitude,order,source,"
-        "source_application,application_data,user_data"
+        "source_application,application_data,user_data,is_shared,share_id,conflict_original_id"
     )
 
     def list_notes(
@@ -231,9 +262,7 @@ class JoplinClient:
         fields: str | None = None,
         max_results: int | None = None,
     ) -> list[dict[str, Any]]:
-        params: dict[str, Any] = {
-            "fields": fields or self._NOTE_LIST_FIELDS + ",is_conflict,deleted_time"
-        }
+        params: dict[str, Any] = {"fields": fields or self.NOTE_SUMMARY_FIELDS}
         if include_deleted:
             params["include_deleted"] = 1
         if include_conflicts:
@@ -252,7 +281,16 @@ class JoplinClient:
         if include_deleted:
             params["include_deleted"] = 1
         try:
-            return self._request("GET", f"/notes/{note_id}", params=params)
+            note = self._request("GET", f"/notes/{note_id}", params=params)
+            if isinstance(note, dict) and note.get("body") == _LOCKED_PLACEHOLDER:
+                # Joplin 3.8 serves this text in place of a locked body.
+                state = self._request("GET", f"/notes/{note_id}", params={"fields": "is_locked"})
+                if state.get("is_locked"):
+                    raise NoteLockedError(
+                        f"the note is locked in Joplin and its content is not available: {note_id}",
+                        status=403,
+                    )
+            return note
         except ApiError as exc:
             if exc.status == 404:
                 return None
@@ -300,27 +338,11 @@ class JoplinClient:
         """
         return self._request("PUT", f"/notes/{note_id}", payload={"deleted_time": 0})
 
-    def search_notes(
-        self,
-        query: str,
-        *,
-        fields: str | None = None,
-        max_results: int = 100,
-    ) -> list[dict[str, Any]]:
-        """Run a Joplin full-text query, preserving relevance ordering."""
-        params: dict[str, Any] = {
-            "query": query,
-            "fields": fields or self._NOTE_LIST_FIELDS + ",is_conflict,deleted_time",
-        }
-        return list(
-            self._paginate("/search", params=params, max_results=max_results, order_by=None)
-        )
-
     # --- folders ----------------------------------------------------------
 
     FOLDER_METADATA_FIELDS = (
         "id,parent_id,title,created_time,updated_time,user_created_time,"
-        "user_updated_time,icon,deleted_time"
+        "user_updated_time,icon,deleted_time,is_shared,share_id"
     )
 
     def list_folders(
@@ -361,9 +383,7 @@ class JoplinClient:
         fields: str | None = None,
         max_results: int | None = None,
     ) -> list[dict[str, Any]]:
-        params: dict[str, Any] = {
-            "fields": fields or self._NOTE_LIST_FIELDS + ",is_conflict,deleted_time"
-        }
+        params: dict[str, Any] = {"fields": fields or self.NOTE_SUMMARY_FIELDS}
         if include_deleted:
             params["include_deleted"] = 1
         if include_conflicts:
@@ -566,7 +586,7 @@ class JoplinClient:
     def delete_resource(self, resource_id: str) -> None:
         self._request("DELETE", f"/resources/{resource_id}")
 
-    # --- events / revisions (diagnostics only, see plan amendment 4/9) -------
+    # --- events / revisions ----------------------------------------------------
 
     def get_events(self, cursor: str | None = None) -> dict[str, Any]:
         params: dict[str, Any] = {}
@@ -574,12 +594,31 @@ class JoplinClient:
             params["cursor"] = cursor
         return self._request("GET", "/events", params=params)
 
-    def list_revisions(self) -> list[dict[str, Any]]:
-        return list(self._paginate("/revisions"))
+    def list_revisions(self, *, fields: str) -> list[dict[str, Any]]:
+        return list(self._paginate("/revisions", params={"fields": fields}))
 
-    def get_revision(self, revision_id: str) -> dict[str, Any] | None:
+    def can_delete_note_history(self) -> bool:
+        """Whether Joplin knows ``DELETE /notes/:id/revisions``.
+
+        Joplin before 3.6 ignores the last path segment and would trash the note
+        itself. Probe an unknown segment of a random ID: only a version that
+        checks the segment answers 404.
+        """
         try:
-            return self._request("GET", f"/revisions/{revision_id}")
+            self._request("DELETE", f"/notes/{secrets.token_hex(16)}/unsupported")
+        except AmbiguousWriteError:
+            raise
+        except ApiError as exc:
+            return exc.status == 404
+        return False
+
+    def delete_note_history(self, note_id: str) -> None:
+        """Permanently delete all saved versions; requires can_delete_note_history."""
+        self._request("DELETE", f"/notes/{note_id}/revisions")
+
+    def get_revision(self, revision_id: str, *, fields: str) -> dict[str, Any] | None:
+        try:
+            return self._request("GET", f"/revisions/{revision_id}", params={"fields": fields})
         except ApiError as exc:
             if exc.status == 404:
                 return None
